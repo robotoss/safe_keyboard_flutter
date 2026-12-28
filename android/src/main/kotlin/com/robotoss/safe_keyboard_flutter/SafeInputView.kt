@@ -34,9 +34,8 @@ internal class SafeInputView(
     private var pendingAccent = 0
 
     init {
-        isFocusable = true
+        // Makes the view focusable without the touch mode as well.
         isFocusableInTouchMode = true
-        setWillNotDraw(true)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
@@ -154,14 +153,15 @@ internal class SafeInputView(
     private fun insertFromKey(event: KeyEvent): Boolean {
         if (event.isCtrlPressed || event.isMetaPressed) return false
         val unicode = event.unicodeChar
-        if (unicode == 0 || Character.isISOControl(unicode)) return false
+        // Keys without a character report zero, which is a control character too.
+        if (Character.isISOControl(unicode)) return false
 
         if (unicode and KeyCharacterMap.COMBINING_ACCENT != 0) {
             pendingAccent = unicode and KeyCharacterMap.COMBINING_ACCENT_MASK
             return true
         }
-        val combined =
-            if (pendingAccent != 0) KeyEvent.getDeadChar(pendingAccent, unicode) else 0
+        // Zero when there is no accent or no such combination.
+        val combined = KeyEvent.getDeadChar(pendingAccent, unicode)
         pendingAccent = 0
         textLength++
         listener?.onInsert(if (combined != 0) combined else unicode)

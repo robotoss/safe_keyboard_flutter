@@ -35,8 +35,8 @@ class SafeKeyboardEditingController extends ValueNotifier<TextEditingValue>
   final KeyboardPlatform? _platform = KeyboardPlatform.instance;
   final int _fieldId = _nextFieldId++;
 
-  bool _isKeyboardRequested = false;
-  int _reportedLength = 0;
+  /// The last length sent to the platform, `null` while the keyboard is hidden.
+  int? _reportedLength;
 
   /// The current text.
   String get text => value.text;
@@ -68,14 +68,13 @@ class SafeKeyboardEditingController extends ValueNotifier<TextEditingValue>
 
   /// Shows the keyboard for this field.
   void showKeyboard() {
-    _isKeyboardRequested = true;
-    _reportedLength = _lengthBeforeCaret;
-    _platform?.show(_fieldId, _reportedLength, this);
+    final length = _reportedLength = _lengthBeforeCaret;
+    _platform?.show(_fieldId, length, this);
   }
 
   /// Hides the keyboard if this field owns it.
   void hideKeyboard() {
-    _isKeyboardRequested = false;
+    _reportedLength = null;
     _platform?.hide(_fieldId);
   }
 
@@ -144,7 +143,7 @@ class SafeKeyboardEditingController extends ValueNotifier<TextEditingValue>
 
   void _onTextChanged() {
     super.value = textEditingController.value;
-    if (!_isKeyboardRequested) return;
+    if (_reportedLength == null) return;
 
     final length = _lengthBeforeCaret;
     if (length == _reportedLength) return;

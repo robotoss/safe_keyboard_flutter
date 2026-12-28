@@ -34,7 +34,7 @@ internal class SafeInputConnection(private val view: SafeInputView) :
     override fun setComposingRegion(start: Int, end: Int) = false
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-        if (beforeLength > 0) view.backspace(beforeLength)
+        view.backspace(beforeLength)
         return true
     }
 
@@ -52,7 +52,7 @@ internal class SafeInputConnection(private val view: SafeInputView) :
     }
 
     override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence =
-        MASK.repeat(length.coerceIn(0, view.textLength.coerceAtLeast(0)))
+        MASK.repeat(length.coerceIn(0, view.textLength))
 
     override fun getTextAfterCursor(length: Int, flags: Int): CharSequence = ""
 
