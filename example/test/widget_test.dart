@@ -8,6 +8,6 @@ void main() {
     await tester.tap(find.byType(ElevatedButton));
     await tester.pumpAndSettle();
 
-    expect(find.byType(TextFormField), findsNWidgets(3));
+    expect(find.byType(TextField), findsNWidgets(3));
   });
 }
