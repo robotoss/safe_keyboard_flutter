@@ -1,29 +1,19 @@
-#
-# To learn more about a Podspec see http://guides.cocoapods.org/syntax/podspec.html.
-# Run `pod lib lint safe_keyboard_flutter.podspec` to validate before publishing.
-#
 Pod::Spec.new do |s|
   s.name             = 'safe_keyboard_flutter'
-  s.version          = '0.0.1'
-  s.summary          = 'A new Flutter project.'
+  s.version          = '0.1.0'
+  s.summary          = 'A privacy-focused keyboard input for Flutter.'
   s.description      = <<-DESC
-A new Flutter project.
+Routes sensitive text entry past Flutter's text input channel so that passwords
+and PINs are never kept in a native text buffer.
                        DESC
-  s.homepage         = 'http://example.com'
-  s.license          = { :file => '../LICENSE' }
-  s.author           = { 'Your Company' => 'email@example.com' }
+  s.homepage         = 'https://github.com/robotoss/safe_keyboard_flutter'
+  s.license          = { :type => 'BSD-3-Clause', :file => '../LICENSE' }
+  s.author           = 'robotoss'
   s.source           = { :path => '.' }
-  s.source_files = 'Classes/**/*'
+  s.source_files     = 'safe_keyboard_flutter/Sources/safe_keyboard_flutter/**/*.swift'
+  s.resource_bundles = { 'safe_keyboard_flutter_privacy' => ['safe_keyboard_flutter/Sources/safe_keyboard_flutter/PrivacyInfo.xcprivacy'] }
   s.dependency 'Flutter'
-  s.platform = :ios, '12.0'
-
-  # Flutter.framework does not contain a i386 slice.
+  s.platform         = :ios, '15.0'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386' }
-  s.swift_version = '5.0'
-
-  # If your plugin requires a privacy manifest, for example if it uses any
-  # required reason APIs, update the PrivacyInfo.xcprivacy file to describe your
-  # plugin's privacy impact, and then uncomment this line. For more information,
-  # see https://developer.apple.com/documentation/bundleresources/privacy_manifest_files
-  # s.resource_bundles = {'safe_keyboard_flutter_privacy' => ['Resources/PrivacyInfo.xcprivacy']}
+  s.swift_version    = '5.0'
 end

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
+
 import 'keyboard_api.dart';
 
 /// A controller for managing text input with a custom keyboard on Android.
@@ -132,8 +134,8 @@ class SafeKeyboardEditingController extends ValueNotifier<TextEditingValue>
     }
     final TextRange newComposing =
         _isSelectionWithinComposingRange(newSelection)
-            ? value.composing
-            : TextRange.empty;
+        ? value.composing
+        : TextRange.empty;
     value = value.copyWith(selection: newSelection, composing: newComposing);
   }
 

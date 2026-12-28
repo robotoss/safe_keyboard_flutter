@@ -67,9 +67,8 @@ class _SecondPageState extends State<SecondPage> {
             SafeKeyboardFlutter(
               controller: _passwordSafeKeyboardEditingController,
               child: TextFormField(
-                controller:
-                    _passwordSafeKeyboardEditingController
-                        .textEditingController,
+                controller: _passwordSafeKeyboardEditingController
+                    .textEditingController,
                 obscureText: _obscurePassword,
                 focusNode: _passwordSafeKeyboardEditingController.focusNode,
                 decoration: InputDecoration(
@@ -91,10 +90,9 @@ class _SecondPageState extends State<SecondPage> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                keyboardType:
-                    Platform.isAndroid
-                        ? TextInputType.none
-                        : TextInputType.visiblePassword,
+                keyboardType: Platform.isAndroid
+                    ? TextInputType.none
+                    : TextInputType.visiblePassword,
               ),
             ),
             const SizedBox(height: 24),
@@ -102,9 +100,8 @@ class _SecondPageState extends State<SecondPage> {
               key: secondPasswordGlobalKey,
               controller: _secondPasswordSafeKeyboardEditingController,
               child: TextFormField(
-                controller:
-                    _secondPasswordSafeKeyboardEditingController
-                        .textEditingController,
+                controller: _secondPasswordSafeKeyboardEditingController
+                    .textEditingController,
                 obscureText: true,
                 focusNode:
                     _secondPasswordSafeKeyboardEditingController.focusNode,
@@ -116,10 +113,9 @@ class _SecondPageState extends State<SecondPage> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                keyboardType:
-                    Platform.isAndroid
-                        ? TextInputType.none
-                        : TextInputType.visiblePassword,
+                keyboardType: Platform.isAndroid
+                    ? TextInputType.none
+                    : TextInputType.visiblePassword,
               ),
             ),
             const SizedBox(height: 24),
