@@ -1,77 +1,28 @@
 package com.robotoss.safe_keyboard_flutter
 
-import android.app.Activity
-import android.content.Context
-import android.util.Log
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 
-class SafeKeyboardFlutterPlugin : FlutterPlugin, KeyboardHostApi, ActivityAware {
-
-    private var activity: Activity? = null
-    private lateinit var flutterApi: KeyboardFlutterApi
-
-    private val editTextViews = mutableMapOf<Long, NativeEditTextPlatformView>()
-
+/** Tells [SafeKeyboardBridge] which activity belongs to which engine. */
+class SafeKeyboardFlutterPlugin : FlutterPlugin, ActivityAware {
+    private var engineId = 0L
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        KeyboardHostApi.setUp(binding.binaryMessenger, this)
-        flutterApi = KeyboardFlutterApi(binding.binaryMessenger)
-
-        binding.platformViewRegistry.registerViewFactory(
-            "safe_keyboard_flutter/edittext",
-            NativeEditTextViewFactory(binding.binaryMessenger, this) // Pass `this` as plugin
-        )
-
-        Log.d("SafeKeyboardFlutter", "Plugin attached to engine")
+        @Suppress("DEPRECATION")
+        engineId = binding.flutterEngine.engineId
     }
 
-    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        KeyboardHostApi.setUp(binding.binaryMessenger, null)
-        Log.d("SafeKeyboard", "Plugin detached from engine")
-    }
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) =
+        SafeKeyboardBridge.detachActivity(engineId)
 
-    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
-        activity = binding.activity
-    }
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) =
+        SafeKeyboardBridge.attachActivity(engineId, binding.activity)
 
-    override fun onDetachedFromActivity() {
-        activity = null
-    }
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) =
+        onAttachedToActivity(binding)
 
-    override fun onDetachedFromActivityForConfigChanges() {
-        activity = null
-    }
+    override fun onDetachedFromActivity() = SafeKeyboardBridge.detachActivity(engineId)
 
-    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
-        activity = binding.activity
-    }
-
-    override fun showKeyboard(fieldId: Long, currentCount: Long) {
-        activity?.runOnUiThread {
-            editTextViews[fieldId]?.showKeyboard()
-
-            editTextViews[fieldId]?.setLocalCount(currentCount)
-        } ?: Log.e("SafeKeyboard", "Cannot show keyboard, activity is null")
-    }
-
-    override fun hideKeyboard() {
-        activity?.runOnUiThread {
-            val imm =
-                activity?.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-            val view = activity?.currentFocus
-
-            if (view != null) {
-                imm?.hideSoftInputFromWindow(view.windowToken, 0)
-                view.clearFocus()
-            } else {
-                Log.w("SafeKeyboard", "Cannot hide keyboard, no focused view")
-            }
-        }
-    }
-
-    fun registerEditText(fieldId: Long, view: NativeEditTextPlatformView) {
-        editTextViews[fieldId] = view
-    }
+    override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
 }

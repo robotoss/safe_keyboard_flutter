@@ -1,166 +1,154 @@
-import 'dart:convert';
-import 'dart:io' show Platform;
+import 'package:flutter/widgets.dart';
 
-import 'package:flutter/material.dart';
+import 'platform/keyboard_platform.dart';
 
-import 'keyboard_api.dart';
-
-/// A controller for managing text input with a custom keyboard on Android.
+/// Connects a text field with the secure keyboard.
 ///
-/// This controller extends [ValueNotifier] to notify listeners about changes in text input.
-/// It also implements [KeyboardFlutterApi] to handle keyboard events from the native side.
-///
-/// **Note:** This implementation is only functional on Android. On other platforms, it will not interact with the keyboard.
+/// The controller owns [textEditingController] and [focusNode] and disposes
+/// them in [dispose]. Its [value] always mirrors [textEditingController].
 class SafeKeyboardEditingController extends ValueNotifier<TextEditingValue>
-    implements KeyboardFlutterApi {
-  /// Creates a [SafeKeyboardEditingController] with optional initial text.
-  ///
-  /// The [textEditingController] manages the text input field, and [focusNode] handles focus state.
+    implements KeyboardClient {
+  /// Creates a controller, optionally filled with [text].
   SafeKeyboardEditingController({
     String? text,
     required this.textEditingController,
     required this.focusNode,
-  }) : super(
-         text == null ? TextEditingValue.empty : TextEditingValue(text: text),
-       ) {
-    if (text?.isNotEmpty ?? false) {
-      textEditingController.text = text!;
-    }
+    this.onSubmitted,
+  }) : super(textEditingController.value) {
+    textEditingController.addListener(_onTextChanged);
+    if (text != null && text.isNotEmpty) this.text = text;
   }
 
-  /// The Flutter text controller managing text input.
+  static int _nextFieldId = 0;
+
+  /// The controller to pass to the text field.
   final TextEditingController textEditingController;
 
-  /// The focus node associated with the input field.
+  /// The focus node to pass to the text field.
   final FocusNode focusNode;
 
-  /// Handles interactions with the native keyboard API.
-  final KeyboardHostApi _hostApi = KeyboardHostApi();
-
-  /// The platform-specific ID for the keyboard input field.
+  /// Called with the text when the user presses Enter / Done.
   ///
-  /// This ID is used to associate keyboard events with the correct input field.
-  int? _platformId;
+  /// The field loses focus right after that.
+  final ValueChanged<String>? onSubmitted;
 
-  /// Returns the platform-specific input field ID.
-  ///
-  /// Defaults to `0` if not set.
-  int get platformId => _platformId ?? 0;
+  final KeyboardPlatform? _platform = KeyboardPlatform.instance;
+  final int _fieldId = _nextFieldId++;
 
-  /// Sets the platform-specific input field ID.
-  set platformId(int platformId) {
-    _platformId = platformId;
-  }
+  bool _isKeyboardRequested = false;
+  int _reportedLength = 0;
 
-  /// The current text content in the input field.
+  /// The current text.
   String get text => value.text;
 
-  /// Updates the text in the input field.
-  ///
-  /// When setting a new text value, it updates both the internal state
-  /// and the associated [TextEditingController].
+  /// Replaces the text and moves the caret to its end.
   set text(String newText) {
-    value = value.copyWith(
+    value = TextEditingValue(
       text: newText,
-      selection: const TextSelection.collapsed(offset: -1),
-      composing: TextRange.empty,
+      selection: TextSelection.collapsed(offset: newText.length),
     );
-
-    textEditingController.value = value;
-  }
-
-  /// Hides the custom keyboard.
-  void hideKeyboard() {
-    if (Platform.isAndroid) {
-      _hostApi.hideKeyboard();
-    }
-  }
-
-  /// Shows the custom keyboard.
-  void showKeyboard() {
-    if (Platform.isAndroid) {
-      _hostApi.showKeyboard(platformId, text.length);
-    }
-  }
-
-  /// Handles keyboard input events from the native platform.
-  @override
-  void onInput(KeyboardInput input) {
-    if (!Platform.isAndroid) return;
-
-    if (input.fieldId == platformId) {
-      String valueText = value.text;
-
-      if (input.action == ActionType.insert && input.inputBytes != null) {
-        // Append new characters to the existing string.
-        valueText += utf8.decode(input.inputBytes ?? []);
-      } else if (input.action == ActionType.space) {
-        // Append a space character.
-        valueText += " ";
-      } else if (input.action == ActionType.backspace && valueText.isNotEmpty) {
-        // Remove the last character when Backspace is pressed.
-        valueText = valueText.substring(0, valueText.length - 1);
-      }
-
-      text = valueText;
-    }
   }
 
   @override
   set value(TextEditingValue newValue) {
-    assert(
-      !newValue.composing.isValid || newValue.isComposingRangeValid,
-      'New TextEditingValue $newValue has an invalid non-empty composing range '
-      '${newValue.composing}. It is recommended to use a valid composing range, '
-      'even for readonly text fields.',
-    );
     super.value = newValue;
-    textEditingController.value = value;
+    textEditingController.value = newValue;
   }
 
-  /// The currently selected range within [text].
-  ///
-  /// If the selection is collapsed, this property gives the offset of the
-  /// cursor within the text.
+  /// The selected range within [text].
   TextSelection get selection => value.selection;
 
-  /// Updates the text selection range.
-  ///
-  /// Ensures that the selection is within valid text bounds.
-  /// Notifies listeners when updated.
+  /// Changes the selected range within [text].
   set selection(TextSelection newSelection) {
-    if (text.length < newSelection.end || text.length < newSelection.start) {
+    if (newSelection.start > text.length || newSelection.end > text.length) {
       throw FlutterError('Invalid text selection: $newSelection');
     }
-    final TextRange newComposing =
-        _isSelectionWithinComposingRange(newSelection)
-        ? value.composing
-        : TextRange.empty;
-    value = value.copyWith(selection: newSelection, composing: newComposing);
+    value = value.copyWith(selection: newSelection, composing: TextRange.empty);
   }
 
-  /// Checks if the [selection] is within the composing range.
-  bool _isSelectionWithinComposingRange(TextSelection selection) {
-    return selection.start >= value.composing.start &&
-        selection.end <= value.composing.end;
+  /// Shows the keyboard for this field.
+  void showKeyboard() {
+    _isKeyboardRequested = true;
+    _reportedLength = _lengthBeforeCaret;
+    _platform?.show(_fieldId, _reportedLength, this);
   }
 
-  /// Clears the text input field.
-  ///
-  /// After calling this function, [text] will be empty, and the selection
-  /// will be collapsed at offset `0`.
-  void clear() {
-    value = const TextEditingValue(
-      selection: TextSelection.collapsed(offset: 0),
-    );
+  /// Hides the keyboard if this field owns it.
+  void hideKeyboard() {
+    _isKeyboardRequested = false;
+    _platform?.hide(_fieldId);
   }
 
-  /// Disposes of the controller and releases resources.
+  /// Removes all text.
+  void clear() => text = '';
+
+  @override
+  void insertText(String text) {
+    final range = _editableRange;
+    _replace(range.start, range.end, text);
+  }
+
+  @override
+  void deleteBackward() {
+    final range = _editableRange;
+    if (!range.isCollapsed) {
+      _replace(range.start, range.end, '');
+      return;
+    }
+    // Emoji and combined letters span several code units, delete them whole.
+    final start = range.textBefore(text).characters.skipLast(1).string.length;
+    _replace(start, range.end, '');
+  }
+
+  @override
+  void deleteCodePoints(int count) {
+    final range = _editableRange;
+    final runes = range.textBefore(text).runes;
+    final kept = runes.take((runes.length - count).clamp(0, runes.length));
+    _replace(String.fromCharCodes(kept).length, range.end, '');
+  }
+
+  @override
+  void submit() {
+    onSubmitted?.call(text);
+    focusNode.unfocus();
+  }
+
   @override
   void dispose() {
-    text = '';
+    textEditingController.removeListener(_onTextChanged);
+    _platform?.release(_fieldId);
+    clear();
     textEditingController.dispose();
     focusNode.dispose();
     super.dispose();
+  }
+
+  /// The selection, or the end of the text when nothing has been selected yet.
+  TextRange get _editableRange => value.selection.isValid
+      ? value.selection
+      : TextRange.collapsed(text.length);
+
+  int get _lengthBeforeCaret =>
+      TextRange.collapsed(_editableRange.end)
+          .textBefore(text)
+          .characters
+          .length;
+
+  void _replace(int start, int end, String replacement) {
+    value = TextEditingValue(
+      text: text.replaceRange(start, end, replacement),
+      selection: TextSelection.collapsed(offset: start + replacement.length),
+    );
+  }
+
+  void _onTextChanged() {
+    super.value = textEditingController.value;
+    if (!_isKeyboardRequested) return;
+
+    final length = _lengthBeforeCaret;
+    if (length == _reportedLength) return;
+    _reportedLength = length;
+    _platform?.updateTextLength(_fieldId, length);
   }
 }

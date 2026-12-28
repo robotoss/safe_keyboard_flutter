@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:safe_keyboard_flutter/safe_keyboard_flutter.dart';
 
@@ -90,9 +88,8 @@ class _SecondPageState extends State<SecondPage> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                keyboardType: Platform.isAndroid
-                    ? TextInputType.none
-                    : TextInputType.visiblePassword,
+                readOnly: SafeKeyboardFlutter.isSupported,
+                showCursor: true,
               ),
             ),
             const SizedBox(height: 24),
@@ -113,9 +110,8 @@ class _SecondPageState extends State<SecondPage> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                keyboardType: Platform.isAndroid
-                    ? TextInputType.none
-                    : TextInputType.visiblePassword,
+                readOnly: SafeKeyboardFlutter.isSupported,
+                showCursor: true,
               ),
             ),
             const SizedBox(height: 24),
