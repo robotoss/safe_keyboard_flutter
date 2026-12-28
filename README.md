@@ -2,10 +2,7 @@
 
 Secure text input for passwords and PINs in Flutter on Android and iOS.
 
-With an ordinary `TextField`, Flutter keeps a copy of the whole text on the native side and sends it again after every change. These copies stay in memory until the system happens to reuse it. This plugin opens the system keyboard itself and passes on only the typed characters: the native side never holds the whole password.
-
-> [!IMPORTANT]
-> The plugin makes it harder to find a password in a memory dump, but it cannot rule it out: the text still lives in Dart memory, and Dart strings cannot be wiped. It also does not protect a rooted device or replace a PIN pad drawn by the app itself.
+With an ordinary `TextField`, many copies of the password end up in the memory of the app: Flutter sends the whole text to the native side after every change and stores it in strings, which cannot be erased. This plugin opens the system keyboard itself, keeps the password encrypted in memory that it wipes, and gives the text field only dots.
 
 ## How it works
 
@@ -13,24 +10,30 @@ With an ordinary `TextField`, Flutter keeps a copy of the whole text on the nati
 flowchart LR
     IME[System keyboard] -- typed characters --> View[Native view<br/>no text buffer]
     View -- "characters (JNI on Android,<br/>channel on iOS)" --> Controller[SafeKeyboardEditingController]
-    Controller --> Field[TextField<br/>readOnly]
+    Controller -- "••••" --> Field[TextField]
+    Controller <--> Secret[(Encrypted buffer<br/>wiped after use)]
     Controller -- "number of characters" --> View
-    View -- "mask (••••) or nothing" --> IME
+    View -- "•••• or nothing" --> IME
 ```
 
-|                                    | `TextField` | `SafeKeyboardFlutter`       |
-|------------------------------------|-------------|-----------------------------|
-| Full text on the native side       | Yes         | No, only its length         |
-| Keyboard can read the entered text | Yes         | No, at most it sees a mask  |
+|                            | `TextField`               | `SafeKeyboardFlutter` |
+|----------------------------|---------------------------|-----------------------|
+| Text on the native side    | Whole, after every change | One typed character   |
+| Text in Dart               | Strings, cannot be wiped  | Encrypted, wiped      |
+| What the keyboard can read | The whole text            | At most dots          |
+| Copies found in memory¹    | iOS: 24, Android: 16      | 0                     |
 
-The keyboard itself always knows which keys were pressed. iOS always uses the system one for secure input. On Android the user may have any keyboard, and the plugin can only ask it not to learn from the input.
+¹ Full copies of an 11-character text right after typing it into the login and password fields of the example app: a debug build, a simulator and an emulator, writable memory. Even the first four characters of the password were not found.
+
+> [!IMPORTANT]
+> This makes the password much harder to find, not impossible. The key is in the memory of the same process, so an attacker who controls the device and studies the plugin can decrypt the text. The keyboard always knows which keys were pressed: iOS uses the system one here, while Android can only ask the chosen keyboard not to learn from the input. If that is not acceptable, as in many banking apps, draw a PIN pad in the app itself.
 
 ## Requirements
 
-| Platform | Minimum version |
-|----------|-----------------|
-| Flutter  | 3.47            |
-| Android  | 7.0 (API 24)    |
+| Platform | Minimum version                |
+|----------|--------------------------------|
+| Flutter  | 3.47                           |
+| Android  | 7.0 (API 24)                   |
 | iOS      | 15, with Swift Package Manager |
 
 On other platforms the field works as usual, with the default keyboard.
@@ -43,11 +46,16 @@ flutter pub add safe_keyboard_flutter
 
 ```dart
 class _PasswordFieldState extends State<PasswordField> {
-  final _controller = SafeKeyboardEditingController(
+  late final _controller = SafeKeyboardEditingController(
     textEditingController: TextEditingController(),
     focusNode: FocusNode(),
-    onSubmitted: (password) { /* Enter or Done was pressed */ },
+    onSubmitted: _logIn, // Enter or Done was pressed.
   );
+
+  Future<void> _logIn() async {
+    await _controller.useBytes((password) => api.logIn(password)); // UTF-8
+    _controller.clear();
+  }
 
   @override
   void dispose() {
@@ -62,29 +70,37 @@ class _PasswordFieldState extends State<PasswordField> {
       child: TextField(
         controller: _controller.textEditingController,
         focusNode: _controller.focusNode,
-        readOnly: SafeKeyboardFlutter.isSupported, // Required.
-        showCursor: true,
-        obscureText: true,
+        obscureText: _controller.isObscured,
       ),
     );
   }
 }
 ```
 
-`readOnly` is what stops Flutter from sending the text to the native side. `TextInputType.none` is not enough: it only hides the keyboard.
+The caret, selection, paste and any `obscuringCharacter` work as in an ordinary text field.
 
-Read the password from `_controller.text`, and call `_controller.clear()` as soon as you no longer need it.
+| Member             | Purpose                                                                   |
+|--------------------|---------------------------------------------------------------------------|
+| `useBytes`         | Gives the password as UTF-8 bytes, which are wiped afterwards. Preferred. |
+| `text`             | The password as a string, which stays in memory until it is overwritten.  |
+| `maskedText`       | Dots, one for each character.                                             |
+| `isObscured`       | Set it to `false` to show the password. It is then stored in strings.     |
+| `clear`, `dispose` | Wipe the password.                                                        |
 
 A complete screen is in [example](example/lib/pages/login_page.dart).
 
 ### Limitations
 
-- `inputFormatters`, `maxLength` and `onChanged` of the text field are not applied to the secure input. Listen to the controller instead.
-- The user cannot paste into the field, because it is read-only.
+- `inputFormatters` and `maxLength` are not applied to typed text, and `onChanged` is not called. Listen to the controller instead.
+- The callbacks and the controller of the text field get dots. Take the password from `SafeKeyboardEditingController`.
+- Backspace deletes one Unicode code point, so some emoji take several presses.
+- Do not set `autofillHints` of the text field to `null`: the plugin relies on it. Password managers cannot fill the field in.
+- A pasted password also stays in the clipboard.
 
 ## Migrating from 0.0.x
 
-Replace `keyboardType: TextInputType.none` with `readOnly: SafeKeyboardFlutter.isSupported` and `showCursor: true`.
+- Remove `keyboardType: TextInputType.none` from the text field.
+- Read the password from `SafeKeyboardEditingController.text` or `useBytes`, not from the text field.
 
 ## Development
 

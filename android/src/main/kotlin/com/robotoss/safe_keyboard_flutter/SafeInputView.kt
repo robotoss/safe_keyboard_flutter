@@ -23,7 +23,7 @@ internal class SafeInputView(
 ) : View(context) {
     var listener: SafeKeyboardListener? = null
 
-    /** Number of user-perceived characters before the caret. */
+    /** Number of Unicode code points before the caret. */
     var textLength = 0
 
     /** Code points of the text the IME is still composing. */

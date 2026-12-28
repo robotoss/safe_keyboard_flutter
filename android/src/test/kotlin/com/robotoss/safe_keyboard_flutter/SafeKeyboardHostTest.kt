@@ -116,6 +116,18 @@ internal class SafeKeyboardHostTest {
     }
 
     @Test
+    fun `returns the focus to the view that had it`() {
+        val second = FrameLayout(activity).apply { isFocusableInTouchMode = true }
+        content.addView(second, 1, 1)
+        second.requestFocus()
+        // Robolectric does not track the focus of the activity.
+        shadowOf(activity).setCurrentFocus(second)
+        show(1)
+        SafeKeyboardBridge.hide(engineId, 1)
+        assertTrue(second.isFocused)
+    }
+
+    @Test
     fun `only the active field updates the length`() {
         show(1)
         SafeKeyboardBridge.updateTextLength(engineId, 2, 9)
@@ -178,6 +190,7 @@ internal class SafeKeyboardHostTest {
         assertNull(inputView)
 
         show(1)
+        assertTrue(assertNotNull(inputView).isFocused)
         SafeKeyboardBridge.detachActivity(engineId)
         assertNull(inputView)
     }

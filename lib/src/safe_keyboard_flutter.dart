@@ -1,17 +1,17 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'platform/keyboard_platform.dart';
 import 'safe_keyboard_editing_controller.dart';
 
-/// Shows the secure keyboard while the text field in [child] has focus.
+/// Replaces the keyboard of the text field in [child] with the secure one.
 ///
 /// The text field must use the `textEditingController` and `focusNode` of
-/// [controller], and must be `readOnly` with `showCursor: true`. Otherwise
-/// Flutter opens its own input connection and copies the whole text to the
-/// native side.
+/// [controller], and must not set `autofillHints` to `null`. Everything else
+/// works as in any other text field.
 class SafeKeyboardFlutter extends StatefulWidget {
   /// Creates a wrapper around a text field.
   const SafeKeyboardFlutter({
@@ -28,8 +28,7 @@ class SafeKeyboardFlutter extends StatefulWidget {
 
   /// Whether the secure keyboard works on this platform.
   ///
-  /// Pass it to `TextField.readOnly`, so that the field stays editable with the
-  /// default keyboard on the platforms without support.
+  /// Elsewhere the field keeps the default keyboard.
   static bool get isSupported => KeyboardPlatform.instance != null;
 
   @override
@@ -37,74 +36,163 @@ class SafeKeyboardFlutter extends StatefulWidget {
 }
 
 class _SafeKeyboardFlutterState extends State<SafeKeyboardFlutter> {
-  SafeKeyboardEditingController get _controller => widget.controller;
+  /// The field that was the last one to ask for the keyboard.
+  static _SafeKeyboardFlutterState? _active;
 
-  bool get _isSupported => KeyboardPlatform.instance != null;
+  /// The text field, once it has asked for the keyboard.
+  EditableTextState? _field;
+
+  String? _lastText;
 
   @override
   void initState() {
     super.initState();
-    _controller.focusNode.addListener(_onFocusChanged);
+    widget.controller.addListener(_onChanged);
   }
 
   @override
   void didUpdateWidget(SafeKeyboardFlutter oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller == _controller) return;
-    oldWidget.controller.focusNode.removeListener(_onFocusChanged);
+    if (oldWidget.controller == widget.controller) return;
+    oldWidget.controller.removeListener(_onChanged);
+    widget.controller.addListener(_onChanged);
     oldWidget.controller.hideKeyboard();
-    _controller.focusNode.addListener(_onFocusChanged);
-    _onFocusChanged();
+    if (widget.controller.focusNode.hasFocus) _showKeyboard();
   }
 
   @override
   void dispose() {
-    _controller.focusNode.removeListener(_onFocusChanged);
-    _controller.hideKeyboard();
+    if (_active == this) _active = null;
+    widget.controller
+      ..removeListener(_onChanged)
+      ..hideKeyboard();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Listener(
-    // Brings back a keyboard that the user has dismissed.
-    onPointerUp: (_) => _onFocusChanged(),
-    child: widget.child,
-  );
+  Widget build(BuildContext context) {
+    if (!SafeKeyboardFlutter.isSupported) return widget.child;
 
-  Future<void> _onFocusChanged() async {
-    if (!_isSupported) return;
+    Widget child = _InputScope(
+      onAttach: (client) =>
+          _field = client is EditableTextState ? client : null,
+      onShow: _showKeyboard,
+      onClose: _onClose,
+      child: widget.child,
+    );
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      child = Shortcuts(shortcuts: _iosShortcuts, child: child);
+    }
+    final mediaQuery = MediaQuery.maybeOf(context);
+    if (mediaQuery == null) return child;
+    return MediaQuery(
+      // The system menu works only with the Flutter text input.
+      data: mediaQuery.copyWith(supportsShowingSystemContextMenu: false),
+      child: child,
+    );
+  }
 
-    // Lets the other fields react to the same focus change first.
-    await Future<void>.delayed(Duration.zero);
-    if (!mounted) return;
-    if (!_controller.focusNode.hasFocus) {
-      _controller.hideKeyboard();
+  /// Does what the field does itself after an input from Flutter.
+  void _onChanged() {
+    final text = widget.controller.textEditingController.text;
+    if (text == _lastText) return;
+    _lastText = text;
+
+    final field = _field;
+    if (field == null || !field.mounted) return;
+    field.hideToolbar();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!field.mounted) return;
+      final selection = field.textEditingValue.selection;
+      if (selection.isValid) field.bringIntoView(selection.extent);
+    });
+  }
+
+  Future<void> _showKeyboard() async {
+    _active = this;
+    // Flutter hides the keyboard of an ordinary field with a message sent in a
+    // microtask. The reply to a later message proves that it was processed.
+    await Future<void>.value();
+    await SystemChannels.textInput.invokeMethod<void>('TextInput.clearClient');
+    if (mounted && _active == this && widget.controller.focusNode.hasFocus) {
+      widget.controller.showKeyboard();
+    }
+  }
+
+  Future<void> _onClose() async {
+    // Lets another secure field take the keyboard over without hiding it.
+    await Future<void>.value();
+    if (!mounted || _active != this || widget.controller.focusNode.hasFocus) {
       return;
     }
-
-    assert(_debugCheckTextField());
-    // Flutter hides the keyboard of the previous field with an asynchronous
-    // message. The reply to this one proves that it has been processed.
-    await SystemChannels.textInput.invokeMethod<void>('TextInput.clearClient');
-    if (mounted && _controller.focusNode.hasFocus) _controller.showKeyboard();
+    widget.controller.hideKeyboard();
   }
 
-  bool _debugCheckTextField() {
-    void visit(Element element) {
-      final widget = element.widget;
-      if (widget is EditableText &&
-          widget.focusNode == _controller.focusNode &&
-          !widget.readOnly) {
-        debugPrint(
-          'SafeKeyboardFlutter: the text field is not readOnly, so Flutter '
-          'sends its text to the native side. Set "readOnly: true" and '
-          '"showCursor: true".',
-        );
-      }
-      element.visitChildren(visit);
-    }
+  /// The native view handles Backspace of a hardware keyboard on iOS. Flutter
+  /// leaves all its combinations to it, except for the ones with Command.
+  static const _iosShortcuts = <ShortcutActivator, Intent>{
+    SingleActivator(LogicalKeyboardKey.backspace, meta: true):
+        DoNothingAndStopPropagationTextIntent(),
+    SingleActivator(LogicalKeyboardKey.backspace, meta: true, shift: true):
+        DoNothingAndStopPropagationTextIntent(),
+  };
+}
 
-    context.visitChildElements(visit);
-    return true;
+/// Replaces the connection between the text field and the Flutter engine.
+///
+/// A text field opens its connection through the nearest [AutofillGroup]. This
+/// one returns a connection that sends nothing to the native side.
+class _InputScope extends AutofillGroup {
+  const _InputScope({
+    required this.onAttach,
+    required this.onShow,
+    required this.onClose,
+    required super.child,
+  }) : super(onDisposeAction: AutofillContextAction.cancel);
+
+  final ValueChanged<TextInputClient> onAttach;
+  final VoidCallback onShow;
+  final VoidCallback onClose;
+
+  @override
+  AutofillGroupState createState() => _InputScopeState();
+}
+
+class _InputScopeState extends AutofillGroupState {
+  @override
+  TextInputConnection attach(
+    TextInputClient trigger,
+    TextInputConfiguration configuration,
+  ) {
+    (widget as _InputScope).onAttach(trigger);
+    return _SecureConnection(this);
   }
+}
+
+class _SecureConnection implements TextInputConnection {
+  _SecureConnection(this._scope);
+
+  final _InputScopeState _scope;
+
+  _InputScope get _widget => _scope.widget as _InputScope;
+
+  @override
+  bool get attached => true;
+
+  @override
+  bool get scribbleInProgress => false;
+
+  /// Called when the field gets focus and on every tap.
+  @override
+  void show() => _widget.onShow();
+
+  @override
+  void close() {
+    // The scope is already gone when the whole field is removed.
+    if (_scope.mounted) _widget.onClose();
+  }
+
+  /// All other methods describe the field to the engine.
+  @override
+  void noSuchMethod(Invocation invocation) {}
 }

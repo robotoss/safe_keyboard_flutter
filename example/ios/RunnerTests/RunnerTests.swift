@@ -25,6 +25,22 @@ private final class RecordingMessenger: NSObject, FlutterBinaryMessenger {
   func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
 }
 
+/// Counts the changes reported to the system.
+private final class RecordingInputDelegate: NSObject, UITextInputDelegate {
+  weak var view: SafeInputView?
+  var lengths: [Int?] = []
+
+  func selectionWillChange(_ textInput: UITextInput?) {}
+  func selectionDidChange(_ textInput: UITextInput?) {}
+  func textWillChange(_ textInput: UITextInput?) { lengths.append(view?.textLength) }
+  func textDidChange(_ textInput: UITextInput?) { lengths.append(view?.textLength) }
+
+  @available(iOS 18.4, *)
+  func conversationContext(
+    _ context: UIConversationContext?, didChange textInput: UITextInput?
+  ) {}
+}
+
 /// Records the plugin registered in it.
 private final class FakeRegistrar: NSObject, FlutterPluginRegistrar {
   let binaryMessenger = RecordingMessenger()
@@ -123,14 +139,14 @@ final class RunnerTests: XCTestCase {
     show(1)
     let view = try XCTUnwrap(inputView)
     XCTAssertFalse(view.hasText)
-    view.insertText("я😀")
-    XCTAssertEqual(view.textLength, 2)
+    view.insertText("я👍🏽")
+    XCTAssertEqual(view.textLength, 3)
     XCTAssertTrue(view.hasText)
     view.insertText("\n")
-    XCTAssertEqual(view.textLength, 2)
+    XCTAssertEqual(view.textLength, 3)
     view.deleteBackward()
-    XCTAssertEqual(view.textLength, 1)
-    for _ in 0..<2 { view.deleteBackward() }
+    XCTAssertEqual(view.textLength, 2)
+    for _ in 0..<3 { view.deleteBackward() }
     XCTAssertEqual(view.textLength, 0)
     XCTAssertFalse(view.hasText)
   }
@@ -139,8 +155,107 @@ final class RunnerTests: XCTestCase {
     let view = SafeInputView()
     XCTAssertEqual(view.textLength, 0)
     XCTAssertFalse(view.hasText)
-    view.textLength = 1
+    view.syncTextLength(1)
     XCTAssertTrue(view.hasText)
+  }
+
+  func testShowsTheSystemOnlyMaskCharacters() throws {
+    show(1)
+    let view = try XCTUnwrap(inputView)
+    view.insertText("я👍🏽")
+
+    let start = view.beginningOfDocument
+    let caret = try XCTUnwrap(view.selectedTextRange)
+    XCTAssertTrue(caret.isEmpty)
+    XCTAssertEqual(view.offset(from: start, to: caret.start), 3)
+    XCTAssertEqual(view.compare(caret.end, to: view.endOfDocument), .orderedSame)
+
+    let all = try XCTUnwrap(view.textRange(from: view.endOfDocument, to: start))
+    XCTAssertFalse(all.isEmpty)
+    XCTAssertEqual(view.text(in: all), "\u{2022}\u{2022}\u{2022}")
+    let last = try XCTUnwrap(view.position(from: caret.start, offset: -1))
+    let beforeCaret = try XCTUnwrap(view.textRange(from: last, to: caret.start))
+    XCTAssertEqual(view.text(in: beforeCaret), "\u{2022}")
+    view.deleteBackward()
+    XCTAssertEqual(view.text(in: beforeCaret), "")
+    XCTAssertEqual(view.text(in: all), "\u{2022}\u{2022}")
+    view.deleteBackward()
+    XCTAssertEqual(view.text(in: beforeCaret), "")
+
+    XCTAssertNil(view.markedTextRange)
+  }
+
+  func testMovesPositionsInsideTheText() throws {
+    let view = SafeInputView()
+    view.syncTextLength(2)
+    let start = view.beginningOfDocument
+    let end = view.endOfDocument
+    XCTAssertNil(view.position(from: start, offset: -1))
+    XCTAssertNil(view.position(from: end, offset: 1))
+    let middle = try XCTUnwrap(view.position(from: end, offset: -1))
+    XCTAssertEqual(view.offset(from: start, to: middle), 1)
+    XCTAssertEqual(view.offset(from: middle, to: start), -1)
+    XCTAssertEqual(view.compare(start, to: middle), .orderedAscending)
+    XCTAssertEqual(view.compare(end, to: middle), .orderedDescending)
+    for (direction, offset) in [
+      (UITextLayoutDirection.right, 2), (.down, 2), (.left, 0), (.up, 0),
+    ] {
+      let moved = try XCTUnwrap(view.position(from: middle, in: direction, offset: 1))
+      XCTAssertEqual(view.offset(from: start, to: moved), offset)
+      let range = try XCTUnwrap(view.textRange(from: start, to: end))
+      let farthest = try XCTUnwrap(view.position(within: range, farthestIn: direction))
+      XCTAssertEqual(view.offset(from: start, to: farthest), offset)
+    }
+  }
+
+  func testIgnoresPositionsOfOtherViews() {
+    let view = SafeInputView()
+    view.syncTextLength(2)
+    let foreign = UITextPosition()
+    XCTAssertEqual(view.offset(from: foreign, to: view.endOfDocument), 0)
+    XCTAssertNil(view.position(from: foreign, offset: 0))
+    XCTAssertNil(view.textRange(from: foreign, to: view.endOfDocument))
+    XCTAssertNil(view.text(in: UITextRange()))
+  }
+
+  func testReplacesOnlyTheTextBeforeTheCaret() throws {
+    show(1)
+    let view = try XCTUnwrap(inputView)
+    view.insertText("abc")
+    messenger.calls.removeAll()
+    let last = try XCTUnwrap(view.position(from: view.endOfDocument, offset: -1))
+
+    let first = try XCTUnwrap(view.textRange(from: view.beginningOfDocument, to: last))
+    view.replace(first, withText: "x")
+    XCTAssertEqual(messenger.calls.count, 0)
+
+    let tail = try XCTUnwrap(view.textRange(from: last, to: view.endOfDocument))
+    view.replace(tail, withText: "xy")
+    XCTAssertEqual(messenger.calls.map(\.method), ["deleteBackward", "insertText"])
+    XCTAssertEqual(view.textLength, 4)
+  }
+
+  func testInsertsComposedTextAtOnce() throws {
+    show(1)
+    let view = try XCTUnwrap(inputView)
+    view.setMarkedText("é", selectedRange: NSRange(location: 1, length: 0))
+    view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+    view.setMarkedText(nil, selectedRange: NSRange(location: 0, length: 0))
+    XCTAssertEqual(messenger.calls.map(\.method), ["insertText"])
+    XCTAssertEqual(view.textLength, 1)
+  }
+
+  func testReportsOnlyChangesMadeByFlutter() {
+    let view = SafeInputView()
+    let recorder = RecordingInputDelegate()
+    recorder.view = view
+    view.inputDelegate = recorder
+    view.insertText("ab")
+    view.deleteBackward()
+    view.syncTextLength(1)
+    XCTAssertEqual(recorder.lengths, [])
+    view.syncTextLength(5)
+    XCTAssertEqual(recorder.lengths, [1, 5])
   }
 
   func testOnlyTheActiveFieldUpdatesTheLength() {
@@ -168,6 +283,8 @@ final class RunnerTests: XCTestCase {
     show(1)
     call("reset")
     XCTAssertNil(inputView)
+    show(1)
+    XCTAssertEqual(inputView?.isFirstResponder, true)
   }
 
   func testRejectsUnknownCalls() {

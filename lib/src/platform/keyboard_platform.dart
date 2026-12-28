@@ -6,7 +6,7 @@ abstract interface class KeyboardClient {
   /// Inserts [text] at the caret, replacing the selection.
   void insertText(String text);
 
-  /// Deletes the selection or the character before the caret.
+  /// Deletes the selection or one Unicode code point before the caret.
   void deleteBackward();
 
   /// Deletes [count] Unicode code points before the caret.
@@ -18,8 +18,8 @@ abstract interface class KeyboardClient {
 
 /// Controls the native keyboard.
 ///
-/// `fieldId` identifies the field, `textLength` is the number of characters
-/// before the caret. The text itself never crosses this boundary towards the
+/// `fieldId` identifies the field, `textLength` is the number of Unicode
+/// code points before the caret. The text itself never crosses this boundary towards the
 /// native side.
 abstract interface class KeyboardPlatform {
   /// The implementation for the current platform, `null` when unsupported.
@@ -28,7 +28,7 @@ abstract interface class KeyboardPlatform {
   /// Shows the keyboard and sends its events to [client].
   void show(int fieldId, int textLength, KeyboardClient client);
 
-  /// Reports that the number of characters before the caret has changed.
+  /// Reports that the number of code points before the caret has changed.
   void updateTextLength(int fieldId, int textLength);
 
   /// Hides the keyboard if it still belongs to [fieldId].

@@ -36,7 +36,7 @@ public final class SafeKeyboardFlutterPlugin: NSObject, FlutterPlugin {
       guard let fieldId else { return result(FlutterMethodNotImplemented) }
       show(fieldId: fieldId, textLength: textLength)
     case "updateTextLength":
-      if fieldId == activeFieldId { inputView?.textLength = textLength }
+      if fieldId == activeFieldId { inputView?.syncTextLength(textLength) }
     case "hide":
       if fieldId == activeFieldId { reset() }
     case "reset":
@@ -53,7 +53,7 @@ public final class SafeKeyboardFlutterPlugin: NSObject, FlutterPlugin {
       return
     }
     activeFieldId = fieldId
-    view.textLength = textLength
+    view.syncTextLength(textLength)
     view.becomeFirstResponder()
   }
 
@@ -67,15 +67,15 @@ public final class SafeKeyboardFlutterPlugin: NSObject, FlutterPlugin {
   private func attachInputView() -> SafeInputView? {
     guard let container = containerView() else { return nil }
     let view = SafeInputView(frame: .zero)
-    view.inputDelegate = self
-    view.isAccessibilityElement = false
+    view.delegate = self
     container.addSubview(view)
     inputView = view
     return view
   }
 
   private func send(_ method: String, text: String? = nil) {
-    var arguments: [String: Any] = ["fieldId": activeFieldId ?? -1]
+    guard let activeFieldId else { return }
+    var arguments: [String: Any] = ["fieldId": activeFieldId]
     arguments["text"] = text
     channel.invokeMethod(method, arguments: arguments)
   }

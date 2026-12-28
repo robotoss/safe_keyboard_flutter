@@ -1,6 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:safe_keyboard_flutter/safe_keyboard_flutter.dart';
+import 'package:safe_keyboard_flutter/src/platform/keyboard_platform.dart';
 
 import 'fake_keyboard_platform.dart';
 
@@ -14,28 +19,41 @@ void main() {
   SafeKeyboardEditingController create({
     String? text,
     TextEditingController? textEditingController,
-    ValueChanged<String>? onSubmitted,
-  }) {
-    final controller = SafeKeyboardEditingController(
-      text: text,
-      textEditingController: textEditingController ?? TextEditingController(),
-      focusNode: FocusNode(),
-      onSubmitted: onSubmitted,
+    VoidCallback? onSubmitted,
+  }) => SafeKeyboardEditingController(
+    text: text,
+    textEditingController: textEditingController ?? TextEditingController(),
+    focusNode: FocusNode(),
+    onSubmitted: onSubmitted,
+  );
+
+  void select(SafeKeyboardEditingController controller, int start, [int? end]) {
+    controller.textEditingController.selection = TextSelection(
+      baseOffset: start,
+      extentOffset: end ?? start,
     );
-    return controller;
   }
 
+  /// Checks the text, and that the field contains only dots.
   void expectState(
     SafeKeyboardEditingController controller,
     String text,
     int caret,
   ) {
+    final dots = '•' * text.runes.length;
     expect(controller.text, text);
-    expect(controller.selection, TextSelection.collapsed(offset: caret));
-    expect(controller.textEditingController.value, controller.value);
+    expect(controller.length, dots.length);
+    expect(controller.maskedText, dots);
+    expect(
+      controller.textEditingController.value,
+      TextEditingValue(
+        text: dots,
+        selection: TextSelection.collapsed(offset: caret),
+      ),
+    );
   }
 
-  group('initial value', () {
+  group('initial text', () {
     test('comes from text, with the caret at the end', () {
       expectState(create(text: 'abc'), 'abc', 3);
     });
@@ -46,151 +64,280 @@ void main() {
           text: text,
           textEditingController: TextEditingController(text: 'kept'),
         );
-        expect(controller.text, 'kept');
+        expectState(controller, 'kept', 4);
       }
     });
   });
 
   group('insertText', () {
+    test('collects the typed characters', () {
+      final controller = create();
+      for (final character in ['п', 'é', '😀', '•', '*', ' ']) {
+        controller.insertText(character);
+      }
+      expectState(controller, 'пé😀•* ', 6);
+    });
+
     test('appends when nothing has been selected yet', () {
-      final controller = create(
-        textEditingController: TextEditingController.fromValue(
-          const TextEditingValue(text: 'ab'),
-        ),
-      )..insertText('c');
-      expectState(controller, 'abc', 3);
+      final controller = create(text: 'ab');
+      controller.textEditingController.selection =
+          const TextSelection.collapsed(offset: -1);
+      expectState(controller..insertText('c'), 'abc', 3);
     });
 
     test('inserts at the caret', () {
-      final controller = create(text: 'ad')
-        ..selection = const TextSelection.collapsed(offset: 1)
-        ..insertText('bc');
-      expectState(controller, 'abcd', 3);
+      final controller = create(text: '😀d');
+      select(controller, 1);
+      expectState(controller..insertText('bc'), '😀bcd', 3);
     });
 
     test('replaces the selection, also a reversed one', () {
-      final controller = create(text: 'abcd')
-        ..selection = const TextSelection(baseOffset: 3, extentOffset: 1)
-        ..insertText('X');
-      expectState(controller, 'aXd', 2);
-    });
-
-    test('keeps characters outside ASCII and the BMP', () {
-      final controller = create()
-        ..insertText('п')
-        ..insertText('é')
-        ..insertText('😀');
-      expectState(controller, 'пé😀', 4);
+      final controller = create(text: 'abcd');
+      select(controller, 3, 1);
+      expectState(controller..insertText('X'), 'aXd', 2);
     });
   });
 
   group('deleteBackward', () {
     test('removes the character before the caret', () {
-      final controller = create(text: 'abc')
-        ..selection = const TextSelection.collapsed(offset: 2)
-        ..deleteBackward();
-      expectState(controller, 'ac', 1);
+      final controller = create(text: 'a😀c');
+      select(controller, 2);
+      expectState(controller..deleteBackward(), 'ac', 1);
     });
 
     test('removes only the selection', () {
-      final controller = create(text: 'abcd')
-        ..selection = const TextSelection(baseOffset: 1, extentOffset: 3)
-        ..deleteBackward();
-      expectState(controller, 'ad', 1);
-    });
-
-    test('removes a whole emoji', () {
-      final controller = create(text: 'a👨‍👩‍👧')..deleteBackward();
-      expectState(controller, 'a', 1);
+      final controller = create(text: 'abcd');
+      select(controller, 1, 3);
+      expectState(controller..deleteBackward(), 'ad', 1);
     });
 
     test('does nothing at the start', () {
-      final controller = create(text: 'ab')
-        ..selection = const TextSelection.collapsed(offset: 0)
-        ..deleteBackward();
-      expectState(controller, 'ab', 0);
+      final controller = create(text: 'ab');
+      select(controller, 0);
+      expectState(controller..deleteBackward(), 'ab', 0);
     });
   });
 
   group('deleteCodePoints', () {
-    test('counts code points, not code units', () {
-      final controller = create(text: 'a😀bc')
-        ..selection = const TextSelection.collapsed(offset: 4)
-        ..deleteCodePoints(2);
-      expectState(controller, 'ac', 1);
+    test('counts code points before the caret', () {
+      final controller = create(text: 'a😀bc');
+      select(controller, 3);
+      expectState(controller..deleteCodePoints(2), 'ac', 1);
     });
 
     test('stops at the start', () {
-      final controller = create(text: 'ab')..deleteCodePoints(5);
-      expectState(controller, '', 0);
+      expectState(create(text: 'ab')..deleteCodePoints(5), '', 0);
     });
   });
 
-  group('value', () {
-    test('follows the TextEditingController', () {
-      final textEditingController = TextEditingController();
-      final controller = create(textEditingController: textEditingController);
-      var notifications = 0;
+  test('text and clear replace everything', () {
+    final controller = create(text: 'ab')..text = 'xyz';
+    expectState(controller, 'xyz', 3);
+    expectState(controller..clear(), '', 0);
+  });
+
+  group('listeners', () {
+    late SafeKeyboardEditingController controller;
+    late int notifications;
+
+    setUp(() {
+      controller = create(text: 'ab');
+      notifications = 0;
       controller.addListener(() => notifications++);
+    });
 
-      textEditingController.text = 'pasted';
+    test('hear about every change once', () {
+      controller.insertText('c');
+      expect(notifications, 1);
+      select(controller, 1);
+      expect(notifications, 2);
+    });
 
-      expect(controller.text, 'pasted');
+    test('hear about another text of the same length', () {
+      controller.text = 'cd';
       expect(notifications, 1);
     });
+  });
 
-    test('rejects a selection outside of the text', () {
+  group('text assigned to the field', () {
+    test('becomes the text', () {
       final controller = create(text: 'ab');
-      expect(
-        () => controller.selection = const TextSelection(
-          baseOffset: 0,
-          extentOffset: 3,
-        ),
-        throwsFlutterError,
-      );
-      controller.selection = const TextSelection.collapsed(offset: 2);
-      expect(controller.selection.start, 2);
-      controller.selection = const TextSelection(
-        baseOffset: 0,
-        extentOffset: 2,
-      );
-      expect(controller.selection.end, 2);
+      controller.textEditingController.text = 'new😀';
+      expectState(controller, 'new😀', 4);
+      controller.textEditingController.clear();
+      expectState(controller, '', 0);
     });
 
-    test('clear removes the text', () {
-      expectState(create(text: 'ab')..clear(), '', 0);
+    test('may be appended to the dots', () {
+      final controller = create(text: 'abc');
+      controller.textEditingController.text += 'xy';
+      expectState(controller, 'abcxy', 5);
+    });
+
+    test('is dropped when the dots were typed', () {
+      // (text, caret)
+      for (final (text, caret) in [('••••', 4), ('x•••', 2), ('••••••', 0)]) {
+        final controller = create(text: 'abc');
+        controller.textEditingController.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: caret),
+        );
+        expectState(controller, 'abc', 3);
+      }
+    });
+  });
+
+  group('an edit made by Flutter', () {
+    // (start and end of the selection, new field text, caret, real text, caret)
+    for (final (name, start, end, text, caret, expected, expectedCaret) in [
+      ('pastes at the caret', 1, 1, '•xy••', 3, 'axybc', 3),
+      ('pastes at the start', 0, 0, 'xy•••', 2, 'xyabc', 2),
+      ('pastes at the end', 3, 3, '•••xy', 5, 'abcxy', 5),
+      ('pastes over a selection', 1, 2, '•😀•', 3, 'a😀c', 2),
+      ('pastes over everything', 0, 3, 'xy', 2, 'xy', 2),
+      ('cuts a selection', 0, 2, '•', 0, 'c', 0),
+      ('deletes the character before', 2, 2, '••', 1, 'ac', 1),
+      ('deletes the word before', 2, 2, '•', 0, 'c', 0),
+      ('deletes the character after', 1, 1, '••', 1, 'ac', 1),
+      ('deletes everything', 0, 3, '', 0, '', 0),
+    ]) {
+      test(name, () {
+        final controller = create(text: 'abc')..showKeyboard();
+        select(controller, start, end);
+        platform.calls.clear();
+        controller.textEditingController.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: caret),
+        );
+        expectState(controller, expected, expectedCaret);
+        if (expectedCaret != end) {
+          expect(platform.calls, ['length $expectedCaret']);
+        }
+      });
+    }
+  });
+
+  group('isObscured', () {
+    test('switches between the dots and the text', () {
+      final controller = create(text: 'a😀b');
+      expect(controller.isObscured, isTrue);
+      select(controller, 2);
+
+      controller.isObscured = false;
+      expect(controller.isObscured, isFalse);
+      expect(controller.maskedText, '•••');
+      expect(
+        controller.textEditingController.value,
+        const TextEditingValue(
+          text: 'a😀b',
+          selection: TextSelection.collapsed(offset: 3),
+        ),
+      );
+
+      controller.isObscured = true;
+      expectState(controller, 'a😀b', 2);
+    });
+
+    test('keeps the editing correct while the text is visible', () {
+      final controller = create(text: '😀b')..isObscured = false;
+      select(controller, 2);
+      controller
+        ..insertText('😎')
+        ..insertText('•');
+      expect(controller.textEditingController.text, '😀😎•b');
+      controller.deleteBackward();
+      expectState(controller..isObscured = true, '😀😎b', 2);
+    });
+
+    test('does nothing without a change', () {
+      final controller = create(text: 'ab');
+      select(controller, 0, 1);
+      controller.isObscured = true;
+      expect(controller.textEditingController.selection.end, 1);
+    });
+  });
+
+  group('useBytes', () {
+    test('gives UTF-8 and wipes it', () {
+      final controller = create(text: 'пa😀');
+      late Uint8List leaked;
+      final result = controller.useBytes((bytes) {
+        leaked = bytes;
+        return utf8.decode(bytes);
+      });
+      expect(result, 'пa😀');
+      expect(leaked, hasLength(7));
+      expect(leaked, everyElement(0));
+      expectState(controller, 'пa😀', 3);
+    });
+
+    test('wipes after an error', () {
+      late Uint8List leaked;
+      expect(
+        () => create(text: 'ab').useBytes<void>((bytes) {
+          leaked = bytes;
+          throw StateError('');
+        }),
+        throwsStateError,
+      );
+      expect(leaked, [0, 0]);
+    });
+
+    test('waits for a future', () async {
+      for (final fails in [false, true]) {
+        final completer = Completer<int>();
+        late Uint8List leaked;
+        final result = create(text: 'ab').useBytes((bytes) {
+          leaked = bytes;
+          return completer.future;
+        });
+        await pumpEventQueue();
+        expect(leaked, utf8.encode('ab'));
+
+        if (fails) {
+          completer.completeError(StateError(''));
+          await expectLater(result, throwsStateError);
+        } else {
+          completer.complete(1);
+          expect(await result, 1);
+        }
+        await pumpEventQueue();
+        expect(leaked, [0, 0]);
+      }
     });
   });
 
   group('platform', () {
-    test('gets only the number of characters before the caret', () {
-      create(text: 'a😀b')
+    test('gets only the number of code points before the caret', () {
+      final controller = create(text: 'a😀b')
         ..showKeyboard()
-        ..insertText('c')
-        ..selection = const TextSelection.collapsed(offset: 1);
+        ..insertText('c');
+      select(controller, 1);
       expect(platform.calls, ['show 3', 'length 4', 'length 1']);
     });
 
     test('is not notified when the length stays the same', () {
-      final controller = create(text: 'ab')..showKeyboard();
-      controller.text = 'cd';
+      create(text: 'ab')
+        ..showKeyboard()
+        ..text = 'cd'
+        ..isObscured = false;
       expect(platform.calls, ['show 2']);
     });
 
     test('is notified when the length returns to the initial one', () {
-      final controller = create(text: 'ab')..showKeyboard();
-      controller
+      create(text: 'ab')
+        ..showKeyboard()
         ..text = 'abc'
         ..text = 'ab';
       expect(platform.calls, ['show 2', 'length 3', 'length 2']);
     });
 
     test('is notified only while the keyboard is requested', () {
-      final controller = create(text: 'ab')
+      create(text: 'ab')
         ..text = 'abc'
         ..showKeyboard()
-        ..hideKeyboard();
-      controller.text = 'x';
+        ..hideKeyboard()
+        ..text = 'x';
       expect(platform.calls, ['show 3', 'hide']);
     });
 
@@ -202,9 +349,23 @@ void main() {
     });
   });
 
-  test('submit reports the text', () {
+  test('leaves the text in the field on unsupported platforms', () {
+    KeyboardPlatform.instance = null;
+    final controller = create(text: 'ab');
+    expect(controller.textEditingController.text, 'ab');
+    controller.textEditingController.text = 'a•';
+    expect(controller.text, 'a•');
+    expect(controller.isObscured, isTrue);
+  });
+
+  test('submit happens while the text is still there', () {
     String? submitted;
-    create(text: 'ab', onSubmitted: (text) => submitted = text).submit();
+    late SafeKeyboardEditingController controller;
+    controller = create(onSubmitted: () => submitted = controller.text);
+    controller
+      ..insertText('a')
+      ..insertText('b')
+      ..submit();
     expect(submitted, 'ab');
   });
 

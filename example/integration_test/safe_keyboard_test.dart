@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:safe_keyboard_flutter/safe_keyboard_flutter.dart';
@@ -84,5 +86,105 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     await waitForKeyboard(tester, false);
+  });
+
+  /// The position of the caret before the character at [offset].
+  Offset caretPosition(WidgetTester tester, Key key, int offset) {
+    final editable = tester
+        .state<EditableTextState>(
+          find.descendant(
+            of: find.byKey(key),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .renderEditable;
+    final caret = editable.getLocalRectForCaret(TextPosition(offset: offset));
+    return editable.localToGlobal(caret.center);
+  }
+
+  testWidgets('edits at the caret set by a tap', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: LoginPage()));
+    final controller = controllerOf(tester, password)..text = 'a😀cdef';
+    await tester.pump();
+    await tap(tester, password);
+    await waitForKeyboard(tester, true);
+
+    // iOS moves the caret only to the edge of a word, so it is set directly.
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      await tester.tapAt(caretPosition(tester, password, 3));
+      await tester.pumpAndSettle();
+    } else {
+      controller.textEditingController.selection =
+          const TextSelection.collapsed(offset: 3);
+    }
+    expect(controller.textEditingController.selection.end, 3);
+
+    controller.insertText('X');
+    controller.insertText('Y');
+    expect(controller.text, 'a😀cXYdef');
+    controller
+      ..deleteBackward()
+      ..deleteBackward()
+      ..deleteBackward();
+    expect(controller.text, 'a😀def');
+    expect(controller.textEditingController.text, '•••••');
+    expect(controller.textEditingController.selection.end, 2);
+  });
+
+  testWidgets('selects, pastes and keeps the keyboard', (tester) async {
+    await Clipboard.setData(const ClipboardData(text: 'Пa😀'));
+    await tester.pumpWidget(const MaterialApp(home: LoginPage()));
+    final controller = controllerOf(tester, password)..text = 'old';
+    await tester.pump();
+    await tap(tester, password);
+    await waitForKeyboard(tester, true);
+
+    // Into the empty field.
+    controller.clear();
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byKey(password));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paste'));
+    await tester.pumpAndSettle();
+    expect(controller.text, 'Пa😀');
+    expect(controller.textEditingController.text, '•••');
+
+    // Over a selected part.
+    await tester.longPressAt(caretPosition(tester, password, 1));
+    await tester.pumpAndSettle();
+    controller.textEditingController.selection = const TextSelection(
+      baseOffset: 1,
+      extentOffset: 2,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paste'));
+    await tester.pumpAndSettle();
+    expect(controller.text, 'ППa😀😀');
+    expect(isKeyboardVisible(tester), isTrue);
+
+    controller.textEditingController.selection = const TextSelection(
+      baseOffset: 0,
+      extentOffset: 5,
+    );
+    controller.insertText('n');
+    expect(controller.text, 'n');
+  });
+
+  testWidgets('shows and hides the text without losing it', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: LoginPage()));
+    final controller = controllerOf(tester, password)..text = 'Se😀';
+    await tester.pump();
+    await tap(tester, password);
+    await waitForKeyboard(tester, true);
+
+    await tester.tap(find.byIcon(Icons.visibility_off));
+    await tester.pumpAndSettle();
+    expect(controller.textEditingController.text, 'Se😀');
+    controller.insertText('!');
+    await tester.tap(find.byIcon(Icons.visibility));
+    await tester.pumpAndSettle();
+    expect(controller.textEditingController.text, '••••');
+    expect(controller.text, 'Se😀!');
+    expect(isKeyboardVisible(tester), isTrue);
   });
 }

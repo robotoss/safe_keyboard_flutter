@@ -98,6 +98,7 @@ class _Suite {
     : files = [
         'lib/src/safe_keyboard_editing_controller.dart',
         'lib/src/safe_keyboard_flutter.dart',
+        'lib/src/secret/secret_buffer.dart',
         'lib/src/platform/ios_keyboard_platform.dart',
       ],
       workers = 4,
@@ -231,7 +232,7 @@ final _operators = <(RegExp, List<String>)>[
   (RegExp(r'(?<=[\s(])!(?=[\w(])'), ['']),
 ];
 
-/// Mutants that behave exactly like the original.
+/// Lines and single mutants that behave exactly like the original.
 const _equivalent = {
   // Any sequence of distinct identifiers works.
   'static int _nextFieldId = 0;',
@@ -240,6 +241,28 @@ const _equivalent = {
   'BaseInputConnection(view, false) {',
   // No accent is combined with anything until a dead key is pressed.
   'private var pendingAccent = 0',
+  // Removing the view also takes its focus.
+  'inputView?.resignFirstResponder()',
+  // There is no accent with the code 1 either.
+  'pendingAccent = 0  =>  pendingAccent = 1',
+  // Without the view nothing reads the identifier.
+  'activeFieldId = null',
+  // Only lets the garbage collector free the view earlier.
+  'previousFocus = null',
+  // Matters only for a stylus, and only on iPad.
+  'bool get scribbleInProgress => false;',
+  // Nothing has to be moved or wiped if the length stays the same.
+  'if (shift > 0) {  =>  if (shift >= 0) {',
+  'if (newLength < _length) _encrypted.fillRange(newLength, _length, 0);  =>  '
+      'if (newLength <= _length) _encrypted.fillRange(newLength, _length, 0);',
+  // The memory is already wiped. This only frees it earlier.
+  '_finalizer.detach(this);',
+  // No character takes zero bytes.
+  'static const _utf8Markers = [0, 0x00, 0xC0, 0xE0, 0xF0];  =>  '
+      'static const _utf8Markers = [1, 0x00, 0xC0, 0xE0, 0xF0];',
+  // Zero is handled one line above.
+  'return distance > 0 ? .orderedAscending : .orderedDescending  =>  '
+      'return distance >= 0 ? .orderedAscending : .orderedDescending',
   // Only a hint for developers.
   'NSLog("SafeKeyboard: no view controller is attached")',
 };
@@ -265,6 +288,7 @@ Iterable<_Mutant> _createMutants(String path) sync* {
       for (final match in pattern.allMatches(line)) {
         for (final replacement in replacements) {
           final after = line.replaceRange(match.start, match.end, replacement);
+          if (_equivalent.contains('$code  =>  ${after.trim()}')) continue;
           yield _Mutant(path, index, line, after);
         }
       }

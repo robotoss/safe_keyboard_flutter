@@ -15,7 +15,7 @@ class _LoginPageState extends State<LoginPage> {
     text: 'random',
     textEditingController: TextEditingController(),
     focusNode: FocusNode(),
-    onSubmitted: (_) => setState(() => _isSubmitted = true),
+    onSubmitted: () => setState(() => _isSubmitted = true),
   );
 
   final _pinController = SafeKeyboardEditingController(
@@ -23,7 +23,6 @@ class _LoginPageState extends State<LoginPage> {
     focusNode: FocusNode(),
   );
 
-  bool _isPasswordObscured = true;
   bool _isSubmitted = false;
 
   @override
@@ -60,20 +59,19 @@ class _LoginPageState extends State<LoginPage> {
                   key: const Key('password'),
                   controller: _passwordController.textEditingController,
                   focusNode: _passwordController.focusNode,
-                  readOnly: SafeKeyboardFlutter.isSupported,
-                  showCursor: true,
-                  obscureText: _isPasswordObscured,
+                  obscureText: _passwordController.isObscured,
                   decoration: InputDecoration(
                     labelText: 'Password',
                     prefixIcon: const Icon(Icons.lock_outline),
                     suffixIcon: IconButton(
                       icon: Icon(
-                        _isPasswordObscured
+                        _passwordController.isObscured
                             ? Icons.visibility_off
                             : Icons.visibility,
                       ),
                       onPressed: () => setState(
-                        () => _isPasswordObscured = !_isPasswordObscured,
+                        () => _passwordController.isObscured =
+                            !_passwordController.isObscured,
                       ),
                     ),
                     border: const OutlineInputBorder(),
@@ -86,8 +84,6 @@ class _LoginPageState extends State<LoginPage> {
                   key: const Key('pin'),
                   controller: _pinController.textEditingController,
                   focusNode: _pinController.focusNode,
-                  readOnly: SafeKeyboardFlutter.isSupported,
-                  showCursor: true,
                   obscureText: true,
                   decoration: const InputDecoration(
                     labelText: 'Second password',
