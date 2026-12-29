@@ -1,153 +1,132 @@
-# 🔐 Safe Keyboard Flutter
+# Safe Keyboard Flutter
 
-A secure and privacy-focused keyboard plugin for Flutter, designed to prevent **text input leaks** and **enhance security** when handling sensitive data (e.g., passwords, PINs). 🚀
+Secure text input for passwords and PINs in Flutter on Android and iOS.
 
----
+With an ordinary `TextField`, many copies of the password end up in the memory of the app: Flutter sends the whole text to the native side after every change and stores it in strings, which cannot be erased. This plugin opens the system keyboard itself, keeps the password encrypted in memory that it wipes, and gives the text field only dots.
 
-## ⚠️🚨 IMPORTANT NOTICE 🚨⚠️
+## How it works
 
-This plugin **does not guarantee 100% protection** against leaks and interception. However, it significantly complicates the process of extracting complete sensitive data from memory dumps. 🛡️
-
----
-
-## 📢 Why Use This Plugin?
-
-Flutter’s default `TextField` can **leak input data** due to the way it interacts with the native platform. This plugin helps mitigate such issues by ensuring **secure text entry** and preventing sensitive data from lingering in memory.
-
-🔍 **More about the problem:**  
-Check this detailed research on **security leaks in Flutter's `TextField`**:  
-[Exploring the security leakage issue in Flutter](https://medium.com/@GSYTech/explores-the-text-input-implementation-from-the-security-leakage-of-textfield-with-flutter-7491ebf7370f)
-
----
-
-## ✅ Features
-
-- 🛡️ **Reduces memory leaks from Flutter's `TextField`**
-- 🚀 **Easy integration with existing `TextField`**
-- 🔒 **Designed for secure text input handling**
-- 🏴‍☠️ **Complicates data retrieval from memory dumps**
-
----
-
-## 📦 Installation
-
-Add the package to your `pubspec.yaml`:
-
-```yaml
-dependencies:
-  safe_keyboard_flutter: latest_version
+```mermaid
+flowchart LR
+    IME[System keyboard] -- typed characters --> View[Native view<br/>no text buffer]
+    View -- "characters (JNI on Android,<br/>channel on iOS)" --> Controller[SafeKeyboardEditingController]
+    Controller -- "••••" --> Field[TextField]
+    Controller <--> Secret[(Encrypted buffer<br/>wiped after use)]
+    Controller -- "number of characters" --> View
+    View -- "•••• or nothing" --> IME
 ```
 
-Then run:
+|                            | `TextField`               | `SafeKeyboardFlutter` |
+|----------------------------|---------------------------|-----------------------|
+| Text on the native side    | Whole, after every change | One typed character   |
+| Text in Dart               | Strings, cannot be wiped  | Encrypted, wiped      |
+| What the keyboard can read | The whole text            | At most dots          |
+| Copies found in memory¹    | iOS: 24, Android: 16      | 0                     |
+
+¹ Full copies of an 11-character text right after typing it into the login and password fields of the example app: a debug build, a simulator and an emulator, writable memory. Even the first four characters of the password were not found.
+
+> [!IMPORTANT]
+> This makes the password much harder to find, not impossible. The key is in the memory of the same process, so an attacker who controls the device and studies the plugin can decrypt the text. The keyboard always knows which keys were pressed: iOS uses the system one here, while Android can only ask the chosen keyboard not to learn from the input. If that is not acceptable, as in many banking apps, draw a PIN pad in the app itself.
+
+## Requirements
+
+| Platform | Minimum version                |
+|----------|--------------------------------|
+| Flutter  | 3.47                           |
+| Android  | 7.0 (API 24)                   |
+| iOS      | 15, with Swift Package Manager |
+
+On other platforms the field works as usual, with the default keyboard.
+
+## Usage
 
 ```sh
-flutter pub get
+flutter pub add safe_keyboard_flutter
 ```
 
----
-
-## 🛠️ How to Use
-
-### 1️⃣ Basic Setup
-
-To use **SafeKeyboardFlutter**, you need to set up the keyboard controller and handle input events.
-
 ```dart
-final _passwordSafeKeyboardEditingController = SafeKeyboardEditingController(
-  text: 'random',
-  textEditingController: TextEditingController(),
-  focusNode: FocusNode(),
-);
+class _PasswordFieldState extends State<PasswordField> {
+  late final _controller = SafeKeyboardEditingController(
+    textEditingController: TextEditingController(),
+    focusNode: FocusNode(),
+    onSubmitted: _logIn, // Enter or Done was pressed.
+  );
 
-SafeKeyboardFlutter(
-  controller: _passwordSafeKeyboardEditingController,
-  child: TextFormField(
-    controller: _passwordSafeKeyboardEditingController.textEditingController,
-    obscureText: _obscurePassword,
-    focusNode: _passwordSafeKeyboardEditingController.focusNode,
-    decoration: InputDecoration(
-      labelText: "Password",
-      prefixIcon: const Icon(Icons.lock_outline),
-      suffixIcon: IconButton(
-        icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
-        onPressed: () {
-          setState(() {
-            _obscurePassword = !_obscurePassword;
-          });
-        },
+  Future<void> _logIn() async {
+    await _controller.useBytes((password) => api.logIn(password)); // UTF-8
+    _controller.clear();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose(); // Also disposes the text controller and focus node.
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeKeyboardFlutter(
+      controller: _controller,
+      child: TextField(
+        controller: _controller.textEditingController,
+        focusNode: _controller.focusNode,
+        obscureText: _controller.isObscured,
       ),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-    ),
-    keyboardType: TextInputType.none, // ❗ This is required for SafeKeyboardFlutter to work properly
-  ),
-);
-
-@override
-void dispose() {
-  _passwordSafeKeyboardEditingController.dispose();
-  super.dispose();
+    );
+  }
 }
 ```
 
----
+The caret, selection, paste and any `obscuringCharacter` work as in an ordinary text field.
 
-## 📊 Platform Support
+| Member             | Purpose                                                                   |
+|--------------------|---------------------------------------------------------------------------|
+| `useBytes`         | Gives the password as UTF-8 bytes, which are wiped afterwards. Preferred. |
+| `text`             | The password as a string, which stays in memory until it is overwritten.  |
+| `maskedText`       | Dots, one for each character.                                             |
+| `isObscured`       | Set it to `false` to show the password. It is then stored in strings.     |
+| `clear`, `dispose` | Wipe the password.                                                        |
 
-| Platform | Support Status |
-|----------|---------------|
-| 🚧 **Android** | In Development |
-| ❌ **iOS** | Planned |
-| ❌ **Web** | Not Supported |
-| ❌ **MacOS** | Not Supported |
-| ❌ **Windows** | Not Supported |
-| ❌ **Linux** | Not Supported |
+A complete screen is in [example](example/lib/pages/login_page.dart).
 
-🚀 **Currently, the focus is on Android** due to its unique security challenges. iOS support is planned for future releases.
+### Limitations
 
----
+- `inputFormatters` and `maxLength` are not applied to typed text, and `onChanged` is not called. Listen to the controller instead.
+- The callbacks and the controller of the text field get dots. Take the password from `SafeKeyboardEditingController`.
+- Backspace deletes one Unicode code point, so some emoji take several presses.
+- Do not set `autofillHints` of the text field to `null`: the plugin relies on it. Password managers cannot fill the field in.
+- A pasted password also stays in the clipboard.
 
-## ⚠️ What Problems Does This Solve?
+## Migrating from 0.0.x
 
-### 🚨 **The Security Issue with Default `TextField`**
-By default, Flutter's `TextField` can **leak sensitive data** because:
-1. **Keyboard apps** can log user input.
-2. **Input is stored in system buffers**, which **third-party apps** might access.
-3. **Flutter's text input mechanism does not immediately clear sensitive data from memory**, creating potential leakage risks.
+- Remove `keyboardType: TextInputType.none` from the text field.
+- Read the password from `SafeKeyboardEditingController.text` or `useBytes`, not from the text field.
 
-**Check this article for a deep dive:**  
-[Security Leak in Flutter `TextField`](https://medium.com/@GSYTech/explores-the-text-input-implementation-from-the-security-leakage-of-textfield-with-flutter-7491ebf7370f)
+## Development
 
-### 🔐 **How `safe_keyboard_flutter` Helps**
-- Clears **sensitive input data from memory** immediately after use 🔏
-- Prevents **keyboard input logging** 🛡️
-- Forces **secure input handling** in sensitive fields (passwords, PINs) 🔑
-- Complicates **memory dump analysis**, making data harder to extract 🔍
+The Dart bindings of the Kotlin code are generated with [jnigen](https://pub.dev/packages/jnigen). After changing `SafeKeyboardBridge` or `SafeKeyboardListener`:
 
----
-
-## 📢 Building New API
-
-To generate a new API, run the following command:
-
-```cmd
-dart run pigeon \
-  --input pigeons/keyboard_api.dart \
-  --dart_out lib/src/keyboard_api.dart \
-  --kotlin_out android/src/main/kotlin/com/robotoss/safe_keyboard_flutter/KeyboardApi.kt \
-  --kotlin_package "com.robotoss.safe_keyboard_flutter"
+```sh
+(cd example/android && ./gradlew :safe_keyboard_flutter:compileDebugKotlin)
+dart run tool/jnigen.dart
 ```
 
----
+Tests:
 
-## 🤝 Contributing
+```sh
+flutter test                                                               # Dart
+(cd example/android && ./gradlew :safe_keyboard_flutter:testDebugUnitTest) # Kotlin
+(cd example && flutter test integration_test -d DEVICE)                    # Android or iOS
+```
 
-We welcome contributions! If you have ideas or found issues, feel free to:
-- Open a [GitHub Issue](https://github.com/robotoss/safe_keyboard_flutter/issues) 🛠️
-- Submit a pull request 📬
+The Swift tests are in the `RunnerTests` target of `example/ios/Runner.xcworkspace`.
 
----
+`dart run tool/mutation_test.dart dart|android|ios UDID` breaks the code line by line and checks that the tests notice.
 
-## ⚖️ License
+## Contributing
 
-This project is licensed under the **BSD-3-Clause License**. See [LICENSE](LICENSE) for details.
+Issues and pull requests are welcome on [GitHub](https://github.com/robotoss/safe_keyboard_flutter/issues).
 
+## License
+
+BSD 3-Clause, see [LICENSE](LICENSE).

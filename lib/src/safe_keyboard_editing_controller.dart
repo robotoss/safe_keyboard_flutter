@@ -1,164 +1,249 @@
-import 'dart:convert';
-import 'dart:io' show Platform;
-import 'package:flutter/material.dart';
-import 'keyboard_api.dart';
+import 'dart:math';
 
-/// A controller for managing text input with a custom keyboard on Android.
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+
+import 'platform/keyboard_platform.dart';
+import 'secret/secret_buffer.dart';
+
+/// Connects a text field with the secure keyboard and stores its text.
 ///
-/// This controller extends [ValueNotifier] to notify listeners about changes in text input.
-/// It also implements [KeyboardFlutterApi] to handle keyboard events from the native side.
+/// The text is kept in memory that is overwritten with zeros after use. While
+/// [isObscured] is set, the text field gets only dots, one for each Unicode
+/// code point.
 ///
-/// **Note:** This implementation is only functional on Android. On other platforms, it will not interact with the keyboard.
-class SafeKeyboardEditingController extends ValueNotifier<TextEditingValue>
-    implements KeyboardFlutterApi {
-  /// Creates a [SafeKeyboardEditingController] with optional initial text.
-  ///
-  /// The [textEditingController] manages the text input field, and [focusNode] handles focus state.
+/// Notifies its listeners when the text or the selection changes. The
+/// controller owns [textEditingController] and [focusNode] and disposes them in
+/// [dispose].
+class SafeKeyboardEditingController extends ChangeNotifier
+    implements KeyboardClient {
+  /// Creates a controller, optionally filled with [text].
   SafeKeyboardEditingController({
     String? text,
     required this.textEditingController,
     required this.focusNode,
-  }) : super(
-         text == null ? TextEditingValue.empty : TextEditingValue(text: text),
-       ) {
-    if (text?.isNotEmpty ?? false) {
-      textEditingController.text = text!;
-    }
+    this.onSubmitted,
+  }) {
+    final initialText = text == null || text.isEmpty
+        ? textEditingController.text
+        : text;
+    _secret.replaceRange(0, 0, initialText.runes);
+    _updateField(length);
+    textEditingController.addListener(_onFieldChanged);
   }
 
-  /// The Flutter text controller managing text input.
+  static const _mask = '\u2022';
+
+  static int _nextFieldId = 0;
+
+  /// The controller to pass to the text field.
+  ///
+  /// It contains [maskedText], not the real one, while [isObscured] is set.
   final TextEditingController textEditingController;
 
-  /// The focus node associated with the input field.
+  /// The focus node to pass to the text field.
   final FocusNode focusNode;
 
-  /// Handles interactions with the native keyboard API.
-  final KeyboardHostApi _hostApi = KeyboardHostApi();
-
-  /// The platform-specific ID for the keyboard input field.
+  /// Called when the user presses Enter / Done.
   ///
-  /// This ID is used to associate keyboard events with the correct input field.
-  int? _platformId;
+  /// The field loses focus right after that.
+  final VoidCallback? onSubmitted;
 
-  /// Returns the platform-specific input field ID.
+  final KeyboardPlatform? _platform = KeyboardPlatform.instance;
+  final int _fieldId = _nextFieldId++;
+  final SecretBuffer _secret = SecretBuffer();
+
+  /// The last known state of the text field.
+  TextEditingValue _fieldValue = TextEditingValue.empty;
+
+  /// The last length sent to the platform, `null` while the keyboard is hidden.
+  int? _reportedLength;
+
+  bool _isObscured = true;
+
+  /// The number of Unicode code points in the text.
+  int get length => _secret.length;
+
+  /// The real text.
   ///
-  /// Defaults to `0` if not set.
-  int get platformId => _platformId ?? 0;
+  /// Every call creates a string that cannot be wiped. Prefer [useBytes], or
+  /// read the text once, when it is needed.
+  String get text => _secret.decode();
 
-  /// Sets the platform-specific input field ID.
-  set platformId(int platformId) {
-    _platformId = platformId;
-  }
+  /// Replaces the text and moves the caret to its end.
+  set text(String newText) => _replace(0, length, newText);
 
-  /// The current text content in the input field.
-  String get text => value.text;
+  /// Dots in place of the characters of the text.
+  String get maskedText => _mask * length;
 
-  /// Updates the text in the input field.
+  /// Whether the text field gets dots instead of the real text.
   ///
-  /// When setting a new text value, it updates both the internal state
-  /// and the associated [TextEditingController].
-  set text(String newText) {
-    value = value.copyWith(
-      text: newText,
-      selection: const TextSelection.collapsed(offset: -1),
-      composing: TextRange.empty,
-    );
+  /// Pass it to `TextField.obscureText`. Clearing it creates a string with the
+  /// text after every change.
+  bool get isObscured => _isObscured;
 
-    textEditingController.value = value;
+  set isObscured(bool value) {
+    if (_isObscured == value) return;
+    final caret = _selectedRange.end;
+    _isObscured = value;
+    _updateField(caret);
   }
 
-  /// Hides the custom keyboard.
-  void hideKeyboard() {
-    if (Platform.isAndroid) {
-      _hostApi.hideKeyboard();
-    }
-  }
+  /// Without the secure keyboard Flutter edits the text of the field itself.
+  bool get _isMasked => _isObscured && _platform != null;
 
-  /// Shows the custom keyboard.
-  void showKeyboard() {
-    if (Platform.isAndroid) {
-      _hostApi.showKeyboard(platformId, text.length);
-    }
-  }
+  /// Calls [action] with the text in UTF-8 without creating a string.
+  ///
+  /// The bytes are overwritten with zeros when [action] returns, or when the
+  /// future it returns completes.
+  T useBytes<T>(T Function(Uint8List bytes) action) {
+    final bytes = _secret.encode();
+    void wipe() => bytes.fillRange(0, bytes.length, 0);
 
-  /// Handles keyboard input events from the native platform.
-  @override
-  void onInput(KeyboardInput input) {
-    if (!Platform.isAndroid) return;
-
-    if (input.fieldId == platformId) {
-      String valueText = value.text;
-
-      if (input.action == ActionType.insert && input.inputBytes != null) {
-        // Append new characters to the existing string.
-        valueText += utf8.decode(input.inputBytes ?? []);
-      } else if (input.action == ActionType.space) {
-        // Append a space character.
-        valueText += " ";
-      } else if (input.action == ActionType.backspace && valueText.isNotEmpty) {
-        // Remove the last character when Backspace is pressed.
-        valueText = valueText.substring(0, valueText.length - 1);
+    var isPending = false;
+    try {
+      final result = action(bytes);
+      if (result is Future) {
+        isPending = true;
+        result.whenComplete(wipe).ignore();
       }
+      return result;
+    } finally {
+      if (!isPending) wipe();
+    }
+  }
 
-      text = valueText;
+  /// Shows the keyboard for this field.
+  void showKeyboard() {
+    final length = _reportedLength = _selectedRange.end;
+    _platform?.show(_fieldId, length, this);
+  }
+
+  /// Hides the keyboard if this field owns it.
+  void hideKeyboard() {
+    _reportedLength = null;
+    _platform?.hide(_fieldId);
+  }
+
+  /// Removes all text and overwrites its memory.
+  void clear() => _replace(0, length, '');
+
+  @override
+  void insertText(String text) {
+    final range = _selectedRange;
+    _replace(range.start, range.end, text);
+  }
+
+  @override
+  void deleteBackward() {
+    if (_selectedRange.isCollapsed) {
+      deleteCodePoints(1);
+    } else {
+      insertText('');
     }
   }
 
   @override
-  set value(TextEditingValue newValue) {
-    assert(
-      !newValue.composing.isValid || newValue.isComposingRangeValid,
-      'New TextEditingValue $newValue has an invalid non-empty composing range '
-      '${newValue.composing}. It is recommended to use a valid composing range, '
-      'even for readonly text fields.',
-    );
-    super.value = newValue;
-    textEditingController.value = value;
+  void deleteCodePoints(int count) {
+    final caret = _selectedRange.end;
+    _replace((caret - count).clamp(0, caret), caret, '');
   }
 
-  /// The currently selected range within [text].
-  ///
-  /// If the selection is collapsed, this property gives the offset of the
-  /// cursor within the text.
-  TextSelection get selection => value.selection;
-
-  /// Updates the text selection range.
-  ///
-  /// Ensures that the selection is within valid text bounds.
-  /// Notifies listeners when updated.
-  set selection(TextSelection newSelection) {
-    if (text.length < newSelection.end || text.length < newSelection.start) {
-      throw FlutterError('Invalid text selection: $newSelection');
-    }
-    final TextRange newComposing =
-        _isSelectionWithinComposingRange(newSelection)
-            ? value.composing
-            : TextRange.empty;
-    value = value.copyWith(selection: newSelection, composing: newComposing);
+  @override
+  void submit() {
+    onSubmitted?.call();
+    focusNode.unfocus();
   }
 
-  /// Checks if the [selection] is within the composing range.
-  bool _isSelectionWithinComposingRange(TextSelection selection) {
-    return selection.start >= value.composing.start &&
-        selection.end <= value.composing.end;
-  }
-
-  /// Clears the text input field.
-  ///
-  /// After calling this function, [text] will be empty, and the selection
-  /// will be collapsed at offset `0`.
-  void clear() {
-    value = const TextEditingValue(
-      selection: TextSelection.collapsed(offset: 0),
-    );
-  }
-
-  /// Disposes of the controller and releases resources.
   @override
   void dispose() {
-    text = '';
-    textEditingController.dispose();
+    textEditingController.removeListener(_onFieldChanged);
+    _platform?.release(_fieldId);
+    _secret.wipe();
+    textEditingController
+      ..clear()
+      ..dispose();
     focusNode.dispose();
     super.dispose();
+  }
+
+  /// The selected code points, or the end of the text without a selection.
+  TextRange get _selectedRange {
+    final selection = _fieldValue.selection;
+    if (!selection.isValid) return TextRange.collapsed(length);
+    return TextRange(
+      start: _countCodePoints(selection.start),
+      end: _countCodePoints(selection.end),
+    );
+  }
+
+  int _countCodePoints(int fieldOffset) =>
+      _fieldValue.text.substring(0, fieldOffset).runes.length;
+
+  void _replace(int start, int end, String replacement) {
+    final runes = replacement.runes;
+    _secret.replaceRange(start, end, runes);
+    _updateField(start + runes.length);
+  }
+
+  /// Puts the text into the field with the caret after [caret] code points.
+  void _updateField(int caret) {
+    final fieldText = _isMasked ? maskedText : text;
+    final offset = String.fromCharCodes(fieldText.runes.take(caret)).length;
+    final previous = textEditingController.value;
+    _fieldValue = TextEditingValue(
+      text: fieldText,
+      selection: TextSelection.collapsed(offset: offset),
+    );
+    textEditingController.value = _fieldValue;
+    // Another text of the same length looks the same to the field.
+    if (previous == _fieldValue) _onFieldChanged();
+  }
+
+  void _onFieldChanged() {
+    final value = textEditingController.value;
+    if (value.text != _fieldValue.text) {
+      if (_isMasked) {
+        _onMaskedFieldEdited(value);
+        return;
+      }
+      _secret.replaceRange(0, length, value.text.runes);
+    }
+    _fieldValue = value;
+    notifyListeners();
+    _reportLength();
+  }
+
+  /// Applies an edit made by Flutter, such as a paste or a cut.
+  ///
+  /// The field contains dots on both sides of the inserted text. The caret is
+  /// after it, or where the deleted text was.
+  void _onMaskedFieldEdited(TextEditingValue value) {
+    final newText = value.text;
+    final caret = value.selection.isValid
+        ? value.selection.end
+        : newText.length;
+    // Without dots, the text was replaced as a whole.
+    final start = newText.contains(_mask)
+        ? min(_selectedRange.start, caret)
+        : 0;
+    final insertedEnd = newText.contains(_mask) ? caret : newText.length;
+    final end = length - (newText.length - insertedEnd);
+    final inserted = newText.substring(start, insertedEnd);
+
+    if (end < start || inserted.contains(_mask)) {
+      // For example, a redo. The dots must not become the password.
+      textEditingController.value = _fieldValue;
+    } else {
+      _replace(start, end, inserted);
+    }
+  }
+
+  void _reportLength() {
+    if (_reportedLength == null) return;
+    final length = _selectedRange.end;
+    if (length == _reportedLength) return;
+    _reportedLength = length;
+    _platform?.updateTextLength(_fieldId, length);
   }
 }
