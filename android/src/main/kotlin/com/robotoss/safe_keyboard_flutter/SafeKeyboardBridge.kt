@@ -17,8 +17,24 @@ object SafeKeyboardBridge {
     private val hosts = ConcurrentHashMap<Long, SafeKeyboardHost>()
 
     @JvmStatic
-    fun show(engineId: Long, fieldId: Long, textLength: Int, listener: SafeKeyboardListener) =
-        withHost(engineId) { it.show(fieldId, textLength, listener) }
+    fun show(
+        engineId: Long,
+        fieldId: Long,
+        textLength: Int,
+        isAutofillEnabled: Boolean,
+        listener: SafeKeyboardListener,
+    ) = withHost(engineId) { it.show(fieldId, textLength, isAutofillEnabled, listener) }
+
+    /** Moves the input view over the Flutter field, next to which Android shows suggestions. */
+    @JvmStatic
+    fun updateFrame(
+        engineId: Long,
+        fieldId: Long,
+        left: Int,
+        top: Int,
+        width: Int,
+        height: Int,
+    ) = withHost(engineId) { it.updateFrame(fieldId, left, top, width, height) }
 
     @JvmStatic
     fun updateTextLength(engineId: Long, fieldId: Long, textLength: Int) =

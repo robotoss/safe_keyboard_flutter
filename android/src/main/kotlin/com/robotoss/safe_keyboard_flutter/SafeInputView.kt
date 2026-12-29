@@ -1,12 +1,16 @@
 package com.robotoss.safe_keyboard_flutter
 
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.content.Context
 import android.os.Build
 import android.text.InputType
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewStructure
+import android.view.autofill.AutofillManager
+import android.view.autofill.AutofillValue
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -26,9 +30,12 @@ internal class SafeInputView(
     /** Number of Unicode code points before the caret. */
     var textLength = 0
 
+    /** Position where the text that the IME is still composing starts. */
+    private var composingStart = NOT_COMPOSING
+
     /** Code points of the text the IME is still composing. */
-    var composingLength = 0
-        private set
+    val composingLength
+        get() = if (composingStart == NOT_COMPOSING) 0 else maxOf(0, textLength - composingStart)
 
     private var showWhenWindowFocused = false
     private var pendingAccent = 0
@@ -49,10 +56,8 @@ internal class SafeInputView(
     override fun onCheckIsTextEditor() = true
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
-        composingLength = 0
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
-            InputType.TYPE_TEXT_VARIATION_PASSWORD or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        finishComposition()
+        outAttrs.inputType = INPUT_TYPE
         outAttrs.imeOptions = EditorInfo.IME_ACTION_DONE or
             EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_FULLSCREEN
@@ -81,9 +86,14 @@ internal class SafeInputView(
     /** Applies the length reported by Flutter, which owns the real text. */
     fun syncTextLength(length: Int) {
         textLength = length
-        val composingStart = if (composingLength > 0) maxOf(0, length - composingLength) else -1
-        val composingEnd = if (composingLength > 0) length else -1
-        inputMethodManager.updateSelection(this, length, length, composingStart, composingEnd)
+        val isComposing = composingLength > 0
+        inputMethodManager.updateSelection(
+            this,
+            length,
+            length,
+            if (isComposing) composingStart else -1,
+            if (isComposing) length else -1,
+        )
     }
 
     //region Input
@@ -102,27 +112,30 @@ internal class SafeInputView(
     }
 
     fun commit(text: CharSequence) {
+        hideSuggestions()
         discardComposition()
         insert(text)
     }
 
     fun compose(text: CharSequence) {
+        hideSuggestions()
         discardComposition()
+        composingStart = textLength
         insert(text)
-        composingLength = Character.codePointCount(text, 0, text.length)
     }
 
     fun finishComposition() {
-        composingLength = 0
+        composingStart = NOT_COMPOSING
     }
 
     fun backspace(count: Int) {
+        hideSuggestions()
         // The real length may briefly lag behind, so one deletion is always let through.
         repeat(count.coerceAtMost(maxOf(textLength, 1))) {
             textLength = maxOf(0, textLength - 1)
-            composingLength = maxOf(0, composingLength - 1)
             listener?.onBackspace()
         }
+        if (composingLength == 0) finishComposition()
     }
 
     fun enter() {
@@ -130,10 +143,60 @@ internal class SafeInputView(
     }
 
     private fun discardComposition() {
-        if (composingLength == 0) return
-        textLength = maxOf(0, textLength - composingLength)
-        listener?.onDeleteCodePoints(composingLength)
-        composingLength = 0
+        val count = composingLength
+        finishComposition()
+        if (count == 0) return
+        textLength -= count
+        listener?.onDeleteCodePoints(count)
+    }
+    //endregion
+
+    //region Autofill
+    private val autofillManager
+        @TargetApi(Build.VERSION_CODES.O)
+        get() = context.getSystemService(AutofillManager::class.java)
+
+    /** The system cannot do it itself, as it does not know that the text has changed. */
+    private fun hideSuggestions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            importantForAutofill == IMPORTANT_FOR_AUTOFILL_YES
+        ) {
+            autofillManager?.cancel()
+        }
+    }
+
+    /** Lets password managers fill the field in. Off by default, as they get to know about it. */
+    fun setAutofillEnabled(isEnabled: Boolean, isNewField: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = autofillManager
+        val isReused = isNewField && isFocused
+        if (isReused) manager?.notifyViewExited(this)
+        importantForAutofill =
+            if (isEnabled) IMPORTANT_FOR_AUTOFILL_YES else IMPORTANT_FOR_AUTOFILL_NO
+        if (isEnabled) setAutofillHints(AUTOFILL_HINT_PASSWORD) else setAutofillHints()
+        if (isReused && isEnabled) manager?.notifyViewEntered(this)
+    }
+
+    @TargetApi(Build.VERSION_CODES.O)
+    override fun getAutofillType() = AUTOFILL_TYPE_TEXT
+
+    // The value stays unknown to the system, so it does not offer to save the password.
+    @TargetApi(Build.VERSION_CODES.O)
+    override fun getAutofillValue(): AutofillValue? = null
+
+    @TargetApi(Build.VERSION_CODES.O)
+    override fun onProvideAutofillStructure(structure: ViewStructure, flags: Int) {
+        super.onProvideAutofillStructure(structure, flags)
+        structure.setInputType(INPUT_TYPE)
+    }
+
+    @TargetApi(Build.VERSION_CODES.O)
+    override fun autofill(value: AutofillValue) {
+        if (!value.isText || value.textValue.isEmpty()) return
+        finishComposition()
+        textLength = 0
+        listener?.onSelectAll()
+        insert(value.textValue)
     }
     //endregion
 
@@ -163,9 +226,18 @@ internal class SafeInputView(
         // Zero when there is no accent or no such combination.
         val combined = KeyEvent.getDeadChar(pendingAccent, unicode)
         pendingAccent = 0
+        hideSuggestions()
+        finishComposition()
         textLength++
         listener?.onInsert(if (combined != 0) combined else unicode)
         return true
     }
     //endregion
+
+    private companion object {
+        const val NOT_COMPOSING = Int.MAX_VALUE
+        const val INPUT_TYPE = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_VARIATION_PASSWORD or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    }
 }

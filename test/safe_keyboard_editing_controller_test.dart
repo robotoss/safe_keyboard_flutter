@@ -130,6 +130,23 @@ void main() {
     });
   });
 
+  test('selectAll lets the next input replace everything', () {
+    final controller = create(text: 'a😀c');
+    select(controller, 1);
+    controller
+      ..selectAll()
+      ..insertText('x')
+      ..insertText('y');
+    expectState(controller, 'xy', 2);
+
+    controller
+      ..isObscured = false
+      ..text = '😀😀'
+      ..selectAll()
+      ..insertText('z');
+    expect(controller.text, 'z');
+  });
+
   test('text and clear replace everything', () {
     final controller = create(text: 'ab')..text = 'xyz';
     expectState(controller, 'xyz', 3);
@@ -314,6 +331,34 @@ void main() {
         ..insertText('c');
       select(controller, 1);
       expect(platform.calls, ['show 3', 'length 4', 'length 1']);
+    });
+
+    test('gets the real length after every input', () {
+      // The native side counts on its own and does not know the selection.
+      final controller = create(text: 'abc')..showKeyboard();
+      select(controller, 1, 3);
+      platform.calls.clear();
+      controller
+        ..insertText('xy')
+        ..deleteBackward();
+      select(controller, 0);
+      controller
+        ..deleteBackward()
+        ..deleteCodePoints(2);
+      expect(platform.calls, [
+        'length 3',
+        'length 2',
+        'length 0',
+        'length 0',
+        'length 0',
+      ]);
+    });
+
+    test('hears nothing about the input of a hidden keyboard', () {
+      create(text: 'abc')
+        ..insertText('d')
+        ..deleteBackward();
+      expect(platform.calls, isEmpty);
     });
 
     test('is not notified when the length stays the same', () {

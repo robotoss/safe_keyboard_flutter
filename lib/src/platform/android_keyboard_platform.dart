@@ -14,10 +14,33 @@ class AndroidKeyboardPlatform implements KeyboardPlatform {
   final Map<int, SafeKeyboardListener> _listeners = {};
 
   @override
-  void show(int fieldId, int textLength, KeyboardClient client) {
+  void show(
+    int fieldId,
+    int textLength,
+    KeyboardClient client, {
+    Rect? autofillFrame,
+  }) {
     final listener = _listeners[fieldId] ??= _createListener(client);
-    SafeKeyboardBridge.show(_engineId, fieldId, textLength, listener);
+    SafeKeyboardBridge.show(
+      _engineId,
+      fieldId,
+      textLength,
+      autofillFrame != null,
+      listener,
+    );
+    if (autofillFrame != null) updateAutofillFrame(fieldId, autofillFrame);
   }
+
+  @override
+  void updateAutofillFrame(int fieldId, Rect frame) =>
+      SafeKeyboardBridge.updateFrame(
+        _engineId,
+        fieldId,
+        frame.left.round(),
+        frame.top.round(),
+        frame.width.round(),
+        frame.height.round(),
+      );
 
   @override
   void updateTextLength(int fieldId, int textLength) =>
@@ -46,6 +69,8 @@ class AndroidKeyboardPlatform implements KeyboardPlatform {
           onBackspace$async: true,
           onDeleteCodePoints: client.deleteCodePoints,
           onDeleteCodePoints$async: true,
+          onSelectAll: client.selectAll,
+          onSelectAll$async: true,
           onEnter: client.submit,
           onEnter$async: true,
         ),

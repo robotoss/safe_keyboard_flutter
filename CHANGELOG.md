@@ -1,3 +1,17 @@
+## [0.2.0] - 2026-12-29
+
+### Added
+
+- `maxLength` of the text field limits typed text.
+- `onChanged` of the text field is called for typed text, with dots.
+- Password managers can fill the field in if its `autofillHints` contain `AutofillHints.password`.
+- An error in debug mode if `autofillHints` are `null`, as in `TextFormField` by default. The plugin did not work in such fields, without any notice.
+
+### Fixed
+
+- On iOS, a password from the password manager replaces the whole text, not only the text before the caret.
+- The keyboard knows the right position of the caret after a selection was replaced.
+
 ## [0.1.0] - 2026-12-29
 
 ### Breaking changes

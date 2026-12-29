@@ -15,14 +15,26 @@ class IosKeyboardPlatform implements KeyboardPlatform {
   final Map<int, KeyboardClient> _clients = {};
 
   @override
-  void show(int fieldId, int textLength, KeyboardClient client) {
+  void show(
+    int fieldId,
+    int textLength,
+    KeyboardClient client, {
+    Rect? autofillFrame,
+  }) {
     _clients[fieldId] = client;
-    _invoke('show', fieldId, textLength);
+    _invoke('show', fieldId, {
+      'textLength': textLength,
+      'autofill': autofillFrame == null ? 0 : 1,
+    });
   }
+
+  /// iOS shows the suggestions in the keyboard.
+  @override
+  void updateAutofillFrame(int fieldId, Rect frame) {}
 
   @override
   void updateTextLength(int fieldId, int textLength) =>
-      _invoke('updateTextLength', fieldId, textLength);
+      _invoke('updateTextLength', fieldId, {'textLength': textLength});
 
   @override
   void hide(int fieldId) => _invoke('hide', fieldId);
@@ -32,11 +44,12 @@ class IosKeyboardPlatform implements KeyboardPlatform {
     if (_clients.remove(fieldId) != null) hide(fieldId);
   }
 
-  void _invoke(String method, int fieldId, [int? textLength]) {
-    _channel.invokeMethod<void>(method, <String, int>{
-      'fieldId': fieldId,
-      'textLength': ?textLength,
-    });
+  void _invoke(
+    String method,
+    int fieldId, [
+    Map<String, int> arguments = const {},
+  ]) {
+    _channel.invokeMethod<void>(method, {'fieldId': fieldId, ...arguments});
   }
 
   Future<void> _onMethodCall(MethodCall call) async {
@@ -47,6 +60,8 @@ class IosKeyboardPlatform implements KeyboardPlatform {
         client?.insertText(arguments['text']! as String);
       case 'deleteBackward':
         client?.deleteBackward();
+      case 'selectAll':
+        client?.selectAll();
       case 'submit':
         client?.submit();
       default:

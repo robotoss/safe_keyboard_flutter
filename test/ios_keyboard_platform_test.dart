@@ -16,6 +16,9 @@ class _RecordingClient implements KeyboardClient {
   void deleteCodePoints(int count) => events.add('deleteCodePoints $count');
 
   @override
+  void selectAll() => events.add('selectAll');
+
+  @override
   void submit() => events.add('submit');
 }
 
@@ -46,6 +49,8 @@ void main() {
   test('maps the calls to channel messages', () async {
     platform
       ..show(1, 5, _RecordingClient())
+      ..show(1, 0, _RecordingClient(), autofillFrame: Rect.zero)
+      ..updateAutofillFrame(1, Rect.zero)
       ..updateTextLength(1, 6)
       ..hide(1)
       ..release(1)
@@ -55,14 +60,18 @@ void main() {
     expect(calls.map((call) => call.$1), [
       'reset',
       'show',
+      'show',
       'updateTextLength',
       'hide',
       'hide',
     ]);
-    expect(calls[1].$2, {'fieldId': 1, 'textLength': 5});
-    expect(calls[2].$2, {'fieldId': 1, 'textLength': 6});
-    expect(calls[3].$2, {'fieldId': 1});
-    expect(calls[4].$2, {'fieldId': 1});
+    expect(calls.skip(1).map((call) => call.$2), [
+      {'fieldId': 1, 'textLength': 5, 'autofill': 0},
+      {'fieldId': 1, 'textLength': 0, 'autofill': 1},
+      {'fieldId': 1, 'textLength': 6},
+      {'fieldId': 1},
+      {'fieldId': 1},
+    ]);
   });
 
   test('delivers the events to the client of the field', () async {
@@ -74,9 +83,10 @@ void main() {
 
     await send('insertText', {'fieldId': 1, 'text': 'я'});
     await send('deleteBackward', {'fieldId': 1});
+    await send('selectAll', {'fieldId': 1});
     await send('submit', {'fieldId': 1});
 
-    expect(first.events, ['insert я', 'delete', 'submit']);
+    expect(first.events, ['insert я', 'delete', 'selectAll', 'submit']);
     expect(second.events, isEmpty);
   });
 

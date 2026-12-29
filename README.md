@@ -77,7 +77,9 @@ class _PasswordFieldState extends State<PasswordField> {
 }
 ```
 
-The caret, selection, paste and any `obscuringCharacter` work as in an ordinary text field.
+The caret, selection, paste, `maxLength` and any `obscuringCharacter` work as in an ordinary text field. `onChanged` gets dots, one for each character.
+
+`TextFormField` also needs `autofillHints: const []`, because its default value, `null`, turns the plugin off.
 
 | Member             | Purpose                                                                   |
 |--------------------|---------------------------------------------------------------------------|
@@ -89,12 +91,25 @@ The caret, selection, paste and any `obscuringCharacter` work as in an ordinary 
 
 A complete screen is in [example](example/lib/pages/login_page.dart).
 
+### Password managers
+
+Add a hint to the text field to let them fill the password in:
+
+```dart
+autofillHints: const [AutofillHints.password],
+```
+
+- The chosen password replaces the text of the field. The login is filled in separately, in its own field.
+- Without the hint, Android does not show the field to password managers. iOS shows its key button above the keyboard of every secure field, and the hint only lets it suggest a password right away.
+- Android and iOS deliver the password as a string, which stays in memory until it is overwritten.
+- The app never tells the system what is typed, so new passwords are not offered for saving.
+- For such suggestions iOS also needs [associated domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains).
+
 ### Limitations
 
-- `inputFormatters` and `maxLength` are not applied to typed text, and `onChanged` is not called. Listen to the controller instead.
+- `inputFormatters` are not applied to typed text, except for the maximum length.
 - The callbacks and the controller of the text field get dots. Take the password from `SafeKeyboardEditingController`.
 - Backspace deletes one Unicode code point, so some emoji take several presses.
-- Do not set `autofillHints` of the text field to `null`: the plugin relies on it. Password managers cannot fill the field in.
 - A pasted password also stays in the clipboard.
 
 ## Migrating from 0.0.x

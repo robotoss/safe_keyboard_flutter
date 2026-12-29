@@ -3,6 +3,7 @@ import UIKit
 /// Receives keyboard events from `SafeInputView`.
 protocol SafeInputViewDelegate: AnyObject {
   func inputView(_ view: SafeInputView, didInsert text: String)
+  func inputViewDidSelectAll(_ view: SafeInputView)
   func inputViewDidDeleteBackward(_ view: SafeInputView)
   func inputViewDidSubmit(_ view: SafeInputView)
 }
@@ -31,6 +32,10 @@ final class SafeInputView: UIView {
     UITextInputStringTokenizer(textInput: self)
 
   // MARK: UITextInputTraits
+
+  /// `.password` lets iOS suggest a password right away. The key button above
+  /// the keyboard is there for every secure field.
+  var textContentType: UITextContentType?
 
   var isSecureTextEntry = true
   var keyboardType: UIKeyboardType = .default
@@ -62,8 +67,17 @@ extension SafeInputView: UIKeyInput {
       delegate?.inputViewDidSubmit(self)
       return
     }
-    textLength += text.unicodeScalars.count
-    delegate?.inputView(self, didInsert: text)
+    if textLength == 0, text.count > 1 {
+      // Only a password from the password manager comes at once. iOS has
+      // deleted the text before the caret, but does not know about the rest.
+      delegate?.inputViewDidSelectAll(self)
+    }
+    // One by one, so that a password from the password manager never becomes
+    // a whole string in Dart.
+    for scalar in text.unicodeScalars {
+      textLength += 1
+      delegate?.inputView(self, didInsert: String(scalar))
+    }
   }
 
   func deleteBackward() {

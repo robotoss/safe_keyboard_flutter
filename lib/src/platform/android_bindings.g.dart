@@ -60,7 +60,7 @@ extension type SafeKeyboardBridge._(jni$_.JObject _$this)
 
   static final _id_show = _class.staticMethodId(
     r'show',
-    r'(JJILcom/robotoss/safe_keyboard_flutter/SafeKeyboardListener;)V',
+    r'(JJIZLcom/robotoss/safe_keyboard_flutter/SafeKeyboardListener;)V',
   );
 
   static final _show =
@@ -73,6 +73,7 @@ extension type SafeKeyboardBridge._(jni$_.JObject _$this)
                   (
                     jni$_.Int64,
                     jni$_.Int64,
+                    jni$_.Int32,
                     jni$_.Int32,
                     jni$_.Pointer<jni$_.Void>,
                   )
@@ -87,15 +88,17 @@ extension type SafeKeyboardBridge._(jni$_.JObject _$this)
               core$_.int,
               core$_.int,
               core$_.int,
+              core$_.int,
               jni$_.Pointer<jni$_.Void>,
             )
           >();
 
-  /// from: `public fun show(engineId: kotlin.Long, fieldId: kotlin.Long, textLength: kotlin.Int, listener: com.robotoss.safe_keyboard_flutter.SafeKeyboardListener): kotlin.Unit`
+  /// from: `public fun show(engineId: kotlin.Long, fieldId: kotlin.Long, textLength: kotlin.Int, isAutofillEnabled: kotlin.Boolean, listener: com.robotoss.safe_keyboard_flutter.SafeKeyboardListener): kotlin.Unit`
   static void show(
     core$_.int j,
     core$_.int j1,
     core$_.int i,
+    core$_.bool z,
     SafeKeyboardListener safeKeyboardListener,
   ) {
     final _$$classRef = _class.reference;
@@ -106,7 +109,67 @@ extension type SafeKeyboardBridge._(jni$_.JObject _$this)
       j,
       j1,
       i,
+      z ? 1 : 0,
       _$safeKeyboardListener.pointer,
+    ).check();
+  }
+
+  static final _id_updateFrame = _class.staticMethodId(
+    r'updateFrame',
+    r'(JJIIII)V',
+  );
+
+  static final _updateFrame =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<
+                  (
+                    jni$_.Int64,
+                    jni$_.Int64,
+                    jni$_.Int32,
+                    jni$_.Int32,
+                    jni$_.Int32,
+                    jni$_.Int32,
+                  )
+                >,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              core$_.int,
+              core$_.int,
+              core$_.int,
+              core$_.int,
+              core$_.int,
+              core$_.int,
+            )
+          >();
+
+  /// from: `public fun updateFrame(engineId: kotlin.Long, fieldId: kotlin.Long, left: kotlin.Int, top: kotlin.Int, width: kotlin.Int, height: kotlin.Int): kotlin.Unit`
+  static void updateFrame(
+    core$_.int j,
+    core$_.int j1,
+    core$_.int i,
+    core$_.int i1,
+    core$_.int i2,
+    core$_.int i3,
+  ) {
+    final _$$classRef = _class.reference;
+    _updateFrame(
+      _$$classRef.pointer,
+      _id_updateFrame.pointer,
+      j,
+      j1,
+      i,
+      i1,
+      i2,
+      i3,
     ).check();
   }
 
@@ -265,6 +328,10 @@ extension type SafeKeyboardListener._(jni$_.JObject _$this)
         );
         return jni$_.nullptr;
       }
+      if ($d == r'onSelectAll()V') {
+        _$impls[$p]!.onSelectAll();
+        return jni$_.nullptr;
+      }
       if ($d == r'onEnter()V') {
         _$impls[$p]!.onEnter();
         return jni$_.nullptr;
@@ -299,6 +366,7 @@ extension type SafeKeyboardListener._(jni$_.JObject _$this)
         if ($impl.onInsert$async) r'onInsert(I)V',
         if ($impl.onBackspace$async) r'onBackspace()V',
         if ($impl.onDeleteCodePoints$async) r'onDeleteCodePoints(I)V',
+        if ($impl.onSelectAll$async) r'onSelectAll()V',
         if ($impl.onEnter$async) r'onEnter()V',
       ],
     );
@@ -401,6 +469,33 @@ extension SafeKeyboardListener$$Methods on SafeKeyboardListener {
     ).check();
   }
 
+  static final _id_onSelectAll = SafeKeyboardListener._class.instanceMethodId(
+    r'onSelectAll',
+    r'()V',
+  );
+
+  static final _onSelectAll =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+              )
+            >
+          >('globalEnv_CallVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+            )
+          >();
+
+  /// from: `public fun onSelectAll(): kotlin.Unit`
+  void onSelectAll() {
+    final _$$selfRef = reference;
+    _onSelectAll(_$$selfRef.nonNullPointer, _id_onSelectAll.pointer).check();
+  }
+
   static final _id_onEnter = SafeKeyboardListener._class.instanceMethodId(
     r'onEnter',
     r'()V',
@@ -437,6 +532,8 @@ abstract base mixin class $SafeKeyboardListener {
     core$_.bool onBackspace$async,
     required void Function(core$_.int i) onDeleteCodePoints,
     core$_.bool onDeleteCodePoints$async,
+    required void Function() onSelectAll,
+    core$_.bool onSelectAll$async,
     required void Function() onEnter,
     core$_.bool onEnter$async,
   }) = _$SafeKeyboardListener;
@@ -447,6 +544,8 @@ abstract base mixin class $SafeKeyboardListener {
   core$_.bool get onBackspace$async => false;
   void onDeleteCodePoints(core$_.int i);
   core$_.bool get onDeleteCodePoints$async => false;
+  void onSelectAll();
+  core$_.bool get onSelectAll$async => false;
   void onEnter();
   core$_.bool get onEnter$async => false;
 }
@@ -459,11 +558,14 @@ final class _$SafeKeyboardListener with $SafeKeyboardListener {
     this.onBackspace$async = false,
     required void Function(core$_.int i) onDeleteCodePoints,
     this.onDeleteCodePoints$async = false,
+    required void Function() onSelectAll,
+    this.onSelectAll$async = false,
     required void Function() onEnter,
     this.onEnter$async = false,
   }) : _onInsert = onInsert,
        _onBackspace = onBackspace,
        _onDeleteCodePoints = onDeleteCodePoints,
+       _onSelectAll = onSelectAll,
        _onEnter = onEnter;
 
   final void Function(core$_.int i) _onInsert;
@@ -472,6 +574,8 @@ final class _$SafeKeyboardListener with $SafeKeyboardListener {
   final core$_.bool onBackspace$async;
   final void Function(core$_.int i) _onDeleteCodePoints;
   final core$_.bool onDeleteCodePoints$async;
+  final void Function() _onSelectAll;
+  final core$_.bool onSelectAll$async;
   final void Function() _onEnter;
   final core$_.bool onEnter$async;
 
@@ -485,6 +589,10 @@ final class _$SafeKeyboardListener with $SafeKeyboardListener {
 
   void onDeleteCodePoints(core$_.int i) {
     return _onDeleteCodePoints(i);
+  }
+
+  void onSelectAll() {
+    return _onSelectAll();
   }
 
   void onEnter() {

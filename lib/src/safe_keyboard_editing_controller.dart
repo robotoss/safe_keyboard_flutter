@@ -6,6 +6,19 @@ import 'package:flutter/widgets.dart';
 import 'platform/keyboard_platform.dart';
 import 'secret/secret_buffer.dart';
 
+/// What the controller needs to know about the text field it is used in.
+abstract interface class SecureField {
+  /// The most characters that can be typed, `null` without a limit.
+  int? get maxLength;
+
+  /// The position of the field in physical pixels if a password manager may
+  /// fill it in, otherwise `null`.
+  Rect? get autofillFrame;
+
+  /// Called after the text was changed with the keyboard.
+  void onTyped();
+}
+
 /// Connects a text field with the secure keyboard and stores its text.
 ///
 /// The text is kept in memory that is overwritten with zeros after use. While
@@ -48,6 +61,10 @@ class SafeKeyboardEditingController extends ChangeNotifier
   ///
   /// The field loses focus right after that.
   final VoidCallback? onSubmitted;
+
+  /// The text field, once it has asked for the keyboard.
+  @internal
+  SecureField? field;
 
   final KeyboardPlatform? _platform = KeyboardPlatform.instance;
   final int _fieldId = _nextFieldId++;
@@ -116,7 +133,20 @@ class SafeKeyboardEditingController extends ChangeNotifier
   /// Shows the keyboard for this field.
   void showKeyboard() {
     final length = _reportedLength = _selectedRange.end;
-    _platform?.show(_fieldId, length, this);
+    _platform?.show(
+      _fieldId,
+      length,
+      this,
+      autofillFrame: field?.autofillFrame,
+    );
+  }
+
+  /// Tells the password manager that the field has moved.
+  @internal
+  void updateAutofillFrame(Rect frame) {
+    if (_reportedLength != null) {
+      _platform?.updateAutofillFrame(_fieldId, frame);
+    }
   }
 
   /// Hides the keyboard if this field owns it.
@@ -131,7 +161,7 @@ class SafeKeyboardEditingController extends ChangeNotifier
   @override
   void insertText(String text) {
     final range = _selectedRange;
-    _replace(range.start, range.end, text);
+    _type(range.start, range.end, _limit(text, range));
   }
 
   @override
@@ -139,14 +169,22 @@ class SafeKeyboardEditingController extends ChangeNotifier
     if (_selectedRange.isCollapsed) {
       deleteCodePoints(1);
     } else {
-      insertText('');
+      _type(_selectedRange.start, _selectedRange.end, '');
     }
   }
 
   @override
   void deleteCodePoints(int count) {
     final caret = _selectedRange.end;
-    _replace((caret - count).clamp(0, caret), caret, '');
+    _type((caret - count).clamp(0, caret), caret, '');
+  }
+
+  @override
+  void selectAll() {
+    textEditingController.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _fieldValue.text.length,
+    );
   }
 
   @override
@@ -165,6 +203,42 @@ class SafeKeyboardEditingController extends ChangeNotifier
       ..dispose();
     focusNode.dispose();
     super.dispose();
+  }
+
+  /// Applies an input from the keyboard.
+  void _type(int start, int end, String replacement) {
+    // The native side has counted the characters itself, maybe differently.
+    if (_reportedLength != null) _reportedLength = -1;
+    if (start == end && replacement.isEmpty) {
+      _reportLength();
+      return;
+    }
+    _replace(start, end, replacement);
+    field?.onTyped();
+  }
+
+  /// Cuts [text] so that the field does not exceed its maximum length after
+  /// [text] replaces [range].
+  ///
+  /// The characters are counted the way the field counts them: as dots, or as
+  /// the user sees them if the text is visible.
+  String _limit(String text, TextRange range) {
+    final maxLength = field?.maxLength;
+    if (maxLength == null) return text;
+    if (_isMasked) {
+      final room = maxLength - (length - (range.end - range.start));
+      return String.fromCharCodes(text.runes.take(max(0, room)));
+    }
+    final selection = _fieldValue.selection;
+    final before = selection.textBefore(_fieldValue.text);
+    final after = selection.textAfter(_fieldValue.text);
+    var runes = text.runes.toList();
+    while (runes.isNotEmpty &&
+        '$before${String.fromCharCodes(runes)}$after'.characters.length >
+            maxLength) {
+      runes = runes.sublist(0, runes.length - 1);
+    }
+    return String.fromCharCodes(runes);
   }
 
   /// The selected code points, or the end of the text without a selection.
