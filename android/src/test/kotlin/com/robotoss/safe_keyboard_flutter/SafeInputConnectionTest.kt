@@ -84,7 +84,7 @@ internal class SafeInputConnectionTest {
         connection.setComposingText("abc", 1)
         view.syncTextLength(2)
         assertEquals(
-            listOf("selection 4 4 -1 -1", "selection 5 5 4 5", "selection 2 2 0 2"),
+            listOf("selection 4 4 -1 -1", "selection 5 5 4 5", "selection 2 2 -1 -1"),
             ShadowIme.calls,
         )
     }
@@ -267,5 +267,41 @@ internal class SafeInputConnectionTest {
 
         val first = if (expected != 0) expected else 'e'.code
         assertEquals(String(Character.toChars(first)) + "e", listener.text)
+    }
+
+    @Test
+    fun `replaces only the accepted part of the composing text`() {
+        connection.commitText("ab", 1)
+        connection.setComposingText("cde", 1)
+        // Flutter has rejected the last character because of the maximum length.
+        listener.text = "abcd"
+        view.syncTextLength(4)
+        connection.setComposingText("x", 1)
+        assertEquals("abx", listener.text)
+        assertEquals(1, view.composingLength)
+    }
+
+    @Test
+    fun `keeps the composing text while the reported length lags behind`() {
+        connection.setComposingText("abc", 1)
+        for (length in 1..3) view.syncTextLength(length)
+        connection.setComposingText("x", 1)
+        assertEquals("x", listener.text)
+    }
+
+    @Test
+    fun `does not treat a hardware key as composing text`() {
+        connection.setComposingText("a", 1)
+        view.onKeyDown(KeyEvent.KEYCODE_B, press(KeyEvent.KEYCODE_B))
+        connection.setComposingText("c", 1)
+        assertEquals("abc", listener.text)
+    }
+
+    @Test
+    fun `starts a composition anew after the previous one was deleted`() {
+        connection.setComposingText("a", 1)
+        connection.deleteSurroundingText(1, 0)
+        view.insert("b")
+        assertEquals(0, view.composingLength)
     }
 }

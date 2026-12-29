@@ -557,4 +557,332 @@ void main() {
 
     expect(controller.text, 'typed');
   });
+
+  group('maxLength', () {
+    Future<SafeKeyboardEditingController> pumpField(
+      WidgetTester tester, {
+      String? text,
+      int? maxLength = 4,
+      MaxLengthEnforcement? enforcement,
+      List<TextInputFormatter>? inputFormatters,
+      ValueChanged<String>? onChanged,
+      bool isObscured = true,
+    }) async {
+      final controller = createController(text)..isObscured = isObscured;
+      await tester.pumpWidget(
+        app([
+          SafeKeyboardFlutter(
+            controller: controller,
+            child: TextField(
+              controller: controller.textEditingController,
+              focusNode: controller.focusNode,
+              obscureText: isObscured,
+              maxLength: maxLength,
+              maxLengthEnforcement: enforcement,
+              inputFormatters: inputFormatters,
+              onChanged: onChanged,
+            ),
+          ),
+        ]),
+      );
+      await tester.tap(find.byType(TextField));
+      await settle(tester);
+      return controller;
+    }
+
+    testWidgets('limits typed text', (tester) async {
+      final platform = installFakePlatform();
+      final changes = <String>[];
+      final controller = await pumpField(tester, onChanged: changes.add);
+      for (final character in 'п😀cde'.characters) {
+        platform.client!.insertText(character);
+      }
+      await tester.pump();
+
+      expect(controller.text, 'п😀cd');
+      expect(find.text('4/4'), findsOneWidget);
+      expect(changes, ['•', '••', '•••', '••••']);
+      // The native side has counted the rejected character.
+      expect(platform.calls.skip(1), [
+        'length 1',
+        'length 2',
+        'length 3',
+        'length 4',
+        'length 4',
+      ]);
+
+      platform.client!.deleteBackward();
+      platform.client!.insertText('xyz');
+      expect(controller.text, 'п😀cx');
+    });
+
+    testWidgets('keeps the text after the caret', (tester) async {
+      final platform = installFakePlatform();
+      final controller = await pumpField(tester, text: 'abcd');
+      controller.textEditingController.selection = const TextSelection(
+        baseOffset: 1,
+        extentOffset: 3,
+      );
+      platform.client!.insertText('123');
+      expect(controller.text, 'a12d');
+
+      controller.textEditingController.selection =
+          const TextSelection.collapsed(offset: 1);
+      platform.client!.insertText('4');
+      expect(controller.text, 'a12d');
+      expect(controller.textEditingController.selection.end, 1);
+    });
+
+    testWidgets('leaves a longer text alone', (tester) async {
+      final platform = installFakePlatform();
+      final controller = await pumpField(tester, text: 'abcdef');
+      platform.client!.insertText('g');
+      expect(controller.text, 'abcdef');
+      platform.client!.deleteBackward();
+      expect(controller.text, 'abcde');
+    });
+
+    testWidgets('counts visible text as the user sees it', (tester) async {
+      final platform = installFakePlatform();
+      final controller = await pumpField(
+        tester,
+        text: 'ac',
+        maxLength: 3,
+        isObscured: false,
+      );
+      controller.textEditingController.selection =
+          const TextSelection.collapsed(offset: 1);
+      const family = '👨‍👩‍👧';
+      platform.client!.insertText('${family}b');
+      expect(controller.text, 'a${family}c');
+      platform.client!.insertText('b');
+      expect(controller.text, 'a${family}c');
+    });
+
+    for (final (name, maxLength, enforcement) in [
+      ('is not set', null, null),
+      ('is only counted', 2, MaxLengthEnforcement.none),
+      ('is TextField.noMaxLength', TextField.noMaxLength, null),
+    ]) {
+      testWidgets('does not limit the text if it $name', (tester) async {
+        final platform = installFakePlatform();
+        final controller = await pumpField(
+          tester,
+          maxLength: maxLength,
+          enforcement: enforcement,
+        );
+        platform.client!.insertText('abc');
+        expect(controller.text, 'abc');
+      });
+    }
+
+    testWidgets('can be set with a formatter, others are ignored', (
+      tester,
+    ) async {
+      final platform = installFakePlatform();
+      final controller = await pumpField(
+        tester,
+        maxLength: null,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(null),
+          LengthLimitingTextInputFormatter(1),
+        ],
+      );
+      platform.client!.insertText('ab');
+      expect(controller.text, 'a');
+    });
+
+    testWidgets('limits pasted text', (tester) async {
+      installFakePlatform();
+      installClipboard(tester, '123456');
+      final changes = <String>[];
+      final controller = await pumpField(
+        tester,
+        text: 'a',
+        onChanged: changes.add,
+      );
+      await tester.longPress(find.byType(TextField));
+      await tester.pumpAndSettle();
+      controller.textEditingController.selection =
+          const TextSelection.collapsed(offset: 1);
+      await tester.tap(find.text('Paste'));
+      await tester.pumpAndSettle();
+      expect(controller.text, 'a123');
+      expect(changes, ['••••']);
+    });
+  });
+
+  testWidgets('onChanged hears only about the input of the user', (
+    tester,
+  ) async {
+    final platform = installFakePlatform();
+    final changes = <String>[];
+    final controller = createController('ab');
+    Widget build() => app([
+      SafeKeyboardFlutter(
+        controller: controller,
+        child: TextFormField(
+          controller: controller.textEditingController,
+          focusNode: controller.focusNode,
+          autofillHints: const [],
+          onChanged: changes.add,
+        ),
+      ),
+    ]);
+    await tester.pumpWidget(build());
+    await tester.tap(find.byType(TextFormField));
+    await settle(tester);
+
+    platform.client!.insertText('c');
+    platform.client!.deleteCodePoints(1);
+    platform.client!.deleteBackward();
+    platform.client!.deleteBackward();
+    expect(changes, ['•••', '••', '•', '']);
+    platform.client!.deleteBackward();
+    platform.client!.selectAll();
+    controller
+      ..text = 'new'
+      ..clear();
+    expect(changes, hasLength(4));
+
+    controller.isObscured = false;
+    platform.client!.insertText('d');
+    expect(changes.last, 'd');
+  });
+
+  testWidgets('complains about a field without autofillHints', (tester) async {
+    for (final isSupported in [true, false]) {
+      if (isSupported) {
+        installFakePlatform();
+      } else {
+        KeyboardPlatform.instance = null;
+      }
+      final controller = createController();
+      await tester.pumpWidget(
+        app([
+          SafeKeyboardFlutter(
+            key: UniqueKey(),
+            controller: controller,
+            child: TextFormField(
+              controller: controller.textEditingController,
+              focusNode: controller.focusNode,
+            ),
+          ),
+        ]),
+      );
+      await tester.tap(find.byType(TextFormField));
+      await settle(tester);
+      expect(
+        tester.takeException(),
+        isSupported
+            ? isFlutterError.having(
+                (error) => error.message,
+                'message',
+                contains('autofillHints: const []'),
+              )
+            : isNull,
+      );
+    }
+  });
+
+  group('autofill', () {
+    Widget passwordField(
+      SafeKeyboardEditingController controller, {
+      Iterable<String> hints = const [AutofillHints.password],
+      double top = 0,
+    }) => app([
+      SizedBox(height: top),
+      SafeKeyboardFlutter(
+        controller: controller,
+        child: TextField(
+          controller: controller.textEditingController,
+          focusNode: controller.focusNode,
+          autofillHints: hints,
+        ),
+      ),
+    ]);
+
+    testWidgets('is off without the hint', (tester) async {
+      final platform = installFakePlatform();
+      final controller = createController();
+      for (final hints in [
+        <String>[],
+        [AutofillHints.newPassword],
+      ]) {
+        await tester.pumpWidget(passwordField(controller, hints: hints));
+        await tester.tap(find.byType(TextField));
+        await settle(tester);
+        expect(platform.isShown, isTrue);
+        expect(platform.autofillFrame, isNull);
+      }
+      expect(platform.calls, isNot(contains('frame')));
+    });
+
+    testWidgets('knows where the field is', (tester) async {
+      final platform = installFakePlatform();
+      final controller = createController();
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      Rect frame() {
+        final rect = tester.getRect(find.byType(EditableText));
+        return Rect.fromLTRB(
+          rect.left * 2,
+          rect.top * 2,
+          rect.right * 2,
+          rect.bottom * 2,
+        );
+      }
+
+      await tester.pumpWidget(passwordField(controller, top: 10));
+      await tester.tap(find.byType(TextField));
+      await settle(tester);
+      expect(platform.isShown, isTrue);
+      expect(platform.autofillFrame, frame());
+
+      await tester.pump();
+      platform.calls.clear();
+      await tester.pump();
+      expect(platform.calls, isEmpty);
+
+      await tester.pumpWidget(passwordField(controller, top: 50));
+      await tester.pump();
+      expect(platform.calls, ['frame']);
+      expect(platform.autofillFrame, frame());
+
+      controller.hideKeyboard();
+      platform.calls.clear();
+      await tester.pumpWidget(passwordField(controller, top: 70));
+      await tester.pump();
+      expect(platform.calls, isEmpty);
+    });
+
+    testWidgets('does not outlive the field', (tester) async {
+      final platform = installFakePlatform();
+      final controller = createController();
+      await tester.pumpWidget(passwordField(controller));
+      await tester.tap(find.byType(TextField));
+      await settle(tester);
+      await tester.pumpWidget(const SizedBox());
+
+      expect(controller.field, isNull);
+      controller.showKeyboard();
+      expect(platform.autofillFrame, isNull);
+    });
+
+    testWidgets('follows the controller to another widget', (tester) async {
+      installFakePlatform();
+      final first = createController();
+      final second = createController();
+      await tester.pumpWidget(app([field(first, key: UniqueKey())]));
+      await tester.pumpWidget(app([field(first, key: UniqueKey())]));
+      expect(first.field, isNotNull);
+
+      const key = ValueKey('same');
+      await tester.pumpWidget(app([field(first, key: key)]));
+      await tester.pumpWidget(app([field(second, key: key)]));
+      expect(first.field, isNull);
+      expect(second.field, isNotNull);
+    });
+  });
 }

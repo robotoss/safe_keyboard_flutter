@@ -48,7 +48,7 @@ internal class SafeKeyboardHostTest {
     fun tearDown() = SafeKeyboardBridge.detachActivity(engineId)
 
     private fun show(fieldId: Long, listener: SafeKeyboardListener = RecordingListener()) =
-        SafeKeyboardBridge.show(engineId, fieldId, 2, listener)
+        SafeKeyboardBridge.show(engineId, fieldId, 2, false, listener)
 
     @Test
     fun `shows the keyboard for the field`() {

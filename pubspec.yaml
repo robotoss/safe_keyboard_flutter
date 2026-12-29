@@ -1,6 +1,6 @@
 name: safe_keyboard_flutter
 description: "Secure text input for passwords and PINs on Android and iOS. The native side never keeps a copy of the text."
-version: 0.1.0
+version: 0.2.0
 repository: https://github.com/robotoss/safe_keyboard_flutter
 issue_tracker: https://github.com/robotoss/safe_keyboard_flutter/issues
 

@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:safe_keyboard_flutter/src/platform/keyboard_platform.dart';
 
@@ -7,11 +9,20 @@ class FakeKeyboardPlatform implements KeyboardPlatform {
   KeyboardClient? client;
   int? activeFieldId;
 
+  /// The last frame, `null` while the active field cannot be filled in.
+  Rect? autofillFrame;
+
   bool get isShown => activeFieldId != null;
 
   @override
-  void show(int fieldId, int textLength, KeyboardClient client) {
+  void show(
+    int fieldId,
+    int textLength,
+    KeyboardClient client, {
+    Rect? autofillFrame,
+  }) {
     calls.add('show $textLength');
+    this.autofillFrame = autofillFrame;
     activeFieldId = fieldId;
     this.client = client;
   }
@@ -19,6 +30,12 @@ class FakeKeyboardPlatform implements KeyboardPlatform {
   @override
   void updateTextLength(int fieldId, int textLength) =>
       calls.add('length $textLength');
+
+  @override
+  void updateAutofillFrame(int fieldId, Rect frame) {
+    calls.add('frame');
+    autofillFrame = frame;
+  }
 
   @override
   void hide(int fieldId) {

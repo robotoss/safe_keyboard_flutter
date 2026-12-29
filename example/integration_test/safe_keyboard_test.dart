@@ -132,12 +132,14 @@ void main() {
   });
 
   testWidgets('selects, pastes and keeps the keyboard', (tester) async {
-    await Clipboard.setData(const ClipboardData(text: 'Пa😀'));
     await tester.pumpWidget(const MaterialApp(home: LoginPage()));
     final controller = controllerOf(tester, password)..text = 'old';
     await tester.pump();
     await tap(tester, password);
     await waitForKeyboard(tester, true);
+    // Not earlier: Android may refuse to show any keyboard at the moment when
+    // it opens its own clipboard window.
+    await Clipboard.setData(const ClipboardData(text: 'Пa😀'));
 
     // Into the empty field.
     controller.clear();
@@ -185,6 +187,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.textEditingController.text, '••••');
     expect(controller.text, 'Se😀!');
+    expect(isKeyboardVisible(tester), isTrue);
+  });
+
+  testWidgets('limits the length and reports every change', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: LoginPage()));
+    await tap(tester, pin);
+    await waitForKeyboard(tester, true);
+    final controller = controllerOf(tester, pin);
+    for (var i = 0; i < 10; i++) {
+      controller.insertText('$i');
+    }
+    await tester.pump();
+    expect(controller.text, '01234567');
+    expect(find.text('Typed: 8'), findsOneWidget);
+    expect(find.text('8/8'), findsOneWidget);
+
+    controller.deleteBackward();
+    await tester.pump();
+    expect(find.text('Typed: 7'), findsOneWidget);
     expect(isKeyboardVisible(tester), isTrue);
   });
 }

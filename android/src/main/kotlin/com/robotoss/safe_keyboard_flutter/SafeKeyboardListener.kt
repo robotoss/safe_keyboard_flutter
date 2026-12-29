@@ -15,5 +15,8 @@ interface SafeKeyboardListener {
     /** Deletes exactly [count] code points before the caret (IME composition updates). */
     fun onDeleteCodePoints(count: Int)
 
+    /** Selects the whole text, which the next insertion replaces. */
+    fun onSelectAll()
+
     fun onEnter()
 }

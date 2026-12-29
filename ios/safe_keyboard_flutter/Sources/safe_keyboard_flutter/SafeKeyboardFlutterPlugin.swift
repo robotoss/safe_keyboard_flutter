@@ -34,7 +34,8 @@ public final class SafeKeyboardFlutterPlugin: NSObject, FlutterPlugin {
     switch call.method {
     case "show":
       guard let fieldId else { return result(FlutterMethodNotImplemented) }
-      show(fieldId: fieldId, textLength: textLength)
+      show(
+        fieldId: fieldId, textLength: textLength, isAutofillEnabled: arguments["autofill"] == 1)
     case "updateTextLength":
       if fieldId == activeFieldId { inputView?.syncTextLength(textLength) }
     case "hide":
@@ -47,13 +48,18 @@ public final class SafeKeyboardFlutterPlugin: NSObject, FlutterPlugin {
     result(nil)
   }
 
-  private func show(fieldId: Int, textLength: Int) {
+  private func show(fieldId: Int, textLength: Int, isAutofillEnabled: Bool) {
     guard let view = inputView ?? attachInputView() else {
       NSLog("SafeKeyboard: no view controller is attached")
       return
     }
     activeFieldId = fieldId
     view.syncTextLength(textLength)
+    let contentType: UITextContentType? = isAutofillEnabled ? .password : nil
+    if view.textContentType != contentType {
+      view.textContentType = contentType
+      view.reloadInputViews()
+    }
     view.becomeFirstResponder()
   }
 
@@ -84,6 +90,10 @@ public final class SafeKeyboardFlutterPlugin: NSObject, FlutterPlugin {
 extension SafeKeyboardFlutterPlugin: SafeInputViewDelegate {
   func inputView(_ view: SafeInputView, didInsert text: String) {
     send("insertText", text: text)
+  }
+
+  func inputViewDidSelectAll(_ view: SafeInputView) {
+    send("selectAll")
   }
 
   func inputViewDidDeleteBackward(_ view: SafeInputView) {

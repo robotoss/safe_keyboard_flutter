@@ -16,12 +16,15 @@ import 'dart:io';
 ///     dart run tool/mutation_test.dart android
 ///     dart run tool/mutation_test.dart ios SIMULATOR_UDID
 ///
-/// Append `--only=TEXT` to run just the mutants with TEXT in their description.
+/// Append `--only=TEXT` to run just the mutants with TEXT in their description,
+/// or `--since=COMMIT` to run just the mutants of the lines changed since then.
 Future<void> main(List<String> arguments) async {
-  final only = arguments
-      .where((argument) => argument.startsWith('--only='))
-      .map((argument) => argument.substring('--only='.length))
+  String? option(String prefix) => arguments
+      .where((argument) => argument.startsWith(prefix))
+      .map((argument) => argument.substring(prefix.length))
       .firstOrNull;
+  final only = option('--only=');
+  final since = option('--since=');
   final positional = arguments.where((a) => !a.startsWith('--')).toList();
   final suite = switch (positional) {
     ['dart'] => _Suite.dart(),
@@ -34,8 +37,10 @@ Future<void> main(List<String> arguments) async {
     exit(64);
   }
 
+  final changed = since == null ? null : await _changedLines(since);
   final mutants = [for (final file in suite.files) ..._createMutants(file)]
       .where((mutant) => only == null || '$mutant'.contains(only))
+      .where((m) => changed?.contains((m.path, m.line)) ?? true)
       .toList();
   print('${mutants.length} mutants');
 
@@ -241,6 +246,17 @@ const _equivalent = {
   'BaseInputConnection(view, false) {',
   // No accent is combined with anything until a dead key is pressed.
   'private var pendingAccent = 0',
+  // Refreshes only the suggestions, which belong to iOS.
+  'view.reloadInputViews()',
+  // Differs only on Android 8.0. The tests run on a newer version.
+  'if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return  =>  '
+      'if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.O) return',
+  // LengthLimitingTextInputFormatter does not accept zero.
+  'if (maxLength != null && maxLength > 0) return maxLength;  =>  '
+      'if (maxLength != null && maxLength >= 0) return maxLength;',
+  // Any negative number differs from a real length.
+  'if (_reportedLength != null) _reportedLength = -1;  =>  '
+      'if (_reportedLength != null) _reportedLength = -2;',
   // Removing the view also takes its focus.
   'inputView?.resignFirstResponder()',
   // There is no accent with the code 1 either.
@@ -294,6 +310,25 @@ Iterable<_Mutant> _createMutants(String path) sync* {
       }
     }
   }
+}
+
+/// The files and zero-based numbers of the lines changed since [commit].
+Future<Set<(String, int)>> _changedLines(String commit) async {
+  final result = await Process.run('git', ['diff', '-U0', commit]);
+  if (result.exitCode != 0) throw StateError('${result.stderr}');
+  final lines = <(String, int)>{};
+  var path = '';
+  for (final line in LineSplitter.split('${result.stdout}')) {
+    if (line.startsWith('+++ b/')) path = line.substring('+++ b/'.length);
+    final hunk = RegExp(r'^@@ .* \+(\d+)(?:,(\d+))? @@').firstMatch(line);
+    if (hunk == null) continue;
+    final start = int.parse(hunk[1]!) - 1;
+    final count = int.parse(hunk[2] ?? '1');
+    for (var i = 0; i < count; i++) {
+      lines.add((path, start + i));
+    }
+  }
+  return lines;
 }
 
 /// Copies the package without build outputs.

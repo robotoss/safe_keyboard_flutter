@@ -123,16 +123,19 @@ final class RunnerTests: XCTestCase {
 
   func testSendsInputOfTheActiveField() throws {
     show(1)
-    show(2)
+    show(2, textLength: 1)
     let view = try XCTUnwrap(inputView)
     view.insertText("я😀")
     view.deleteBackward()
     view.insertText("\n")
 
-    XCTAssertEqual(messenger.calls.map(\.method), ["insertText", "deleteBackward", "submit"])
+    XCTAssertEqual(messenger.calls.map(\.method), ["insertText", "insertText", "deleteBackward", "submit"])
     let arguments = messenger.calls.map { $0.arguments as? [String: AnyHashable] }
     XCTAssertEqual(
-      arguments, [["fieldId": 2, "text": "я😀"], ["fieldId": 2], ["fieldId": 2]])
+      arguments,
+      [
+        ["fieldId": 2, "text": "я"], ["fieldId": 2, "text": "😀"], ["fieldId": 2], ["fieldId": 2],
+      ])
   }
 
   func testTracksOnlyTheLength() throws {
@@ -231,8 +234,45 @@ final class RunnerTests: XCTestCase {
 
     let tail = try XCTUnwrap(view.textRange(from: last, to: view.endOfDocument))
     view.replace(tail, withText: "xy")
-    XCTAssertEqual(messenger.calls.map(\.method), ["deleteBackward", "insertText"])
+    XCTAssertEqual(
+      messenger.calls.map(\.method), ["deleteBackward", "insertText", "insertText"])
     XCTAssertEqual(view.textLength, 4)
+  }
+
+  func testOffersOnlyTheAllowedFieldsToPasswordManagers() {
+    show(1)
+    XCTAssertNil(inputView?.textContentType)
+    call("show", ["fieldId": 2, "autofill": 1])
+    XCTAssertEqual(inputView?.textContentType, .password)
+    call("show", ["fieldId": 3, "autofill": 0])
+    XCTAssertNil(inputView?.textContentType)
+  }
+
+  /// iOS deletes the text before the caret first, then inserts the password.
+  func testReplacesTheWholeTextWithThePassword() throws {
+    for textLength in [0, 2] {
+      show(1, textLength: textLength)
+      let view = try XCTUnwrap(inputView)
+      messenger.calls.removeAll()
+      if textLength > 0 {
+        let all = view.textRange(from: view.beginningOfDocument, to: view.endOfDocument)
+        view.replace(try XCTUnwrap(all), withText: "")
+      }
+      view.insertText("ab")
+      XCTAssertEqual(
+        messenger.calls.map(\.method),
+        Array(repeating: "deleteBackward", count: textLength)
+          + ["selectAll", "insertText", "insertText"])
+      XCTAssertEqual(view.textLength, 2)
+    }
+  }
+
+  func testKeepsTheTextAfterTheCaretWhileTyping() throws {
+    show(1)
+    let view = try XCTUnwrap(inputView)
+    view.insertText("👍🏽")
+    view.insertText("ab")
+    XCTAssertFalse(messenger.calls.map(\.method).contains("selectAll"))
   }
 
   func testInsertsComposedTextAtOnce() throws {

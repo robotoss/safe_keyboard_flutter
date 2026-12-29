@@ -24,6 +24,7 @@ class _LoginPageState extends State<LoginPage> {
   );
 
   bool _isSubmitted = false;
+  int _pinLength = 0;
 
   @override
   void dispose() {
@@ -47,6 +48,7 @@ class _LoginPageState extends State<LoginPage> {
                 key: const Key('login'),
                 controller: _loginController,
                 keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.username],
                 decoration: const InputDecoration(
                   labelText: 'Login (default keyboard)',
                   prefixIcon: Icon(Icons.account_circle_outlined),
@@ -60,6 +62,7 @@ class _LoginPageState extends State<LoginPage> {
                   controller: _passwordController.textEditingController,
                   focusNode: _passwordController.focusNode,
                   obscureText: _passwordController.isObscured,
+                  autofillHints: const [AutofillHints.password],
                   decoration: InputDecoration(
                     labelText: 'Password',
                     prefixIcon: const Icon(Icons.lock_outline),
@@ -85,10 +88,13 @@ class _LoginPageState extends State<LoginPage> {
                   controller: _pinController.textEditingController,
                   focusNode: _pinController.focusNode,
                   obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Second password',
-                    prefixIcon: Icon(Icons.lock_outline),
-                    border: OutlineInputBorder(),
+                  maxLength: 8,
+                  onChanged: (dots) => setState(() => _pinLength = dots.length),
+                  decoration: InputDecoration(
+                    labelText: 'PIN, up to 8 characters',
+                    helperText: 'Typed: $_pinLength',
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    border: const OutlineInputBorder(),
                   ),
                 ),
               ),

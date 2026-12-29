@@ -10,8 +10,12 @@ import 'safe_keyboard_editing_controller.dart';
 /// Replaces the keyboard of the text field in [child] with the secure one.
 ///
 /// The text field must use the `textEditingController` and `focusNode` of
-/// [controller], and must not set `autofillHints` to `null`. Everything else
-/// works as in any other text field.
+/// [controller]. Its `autofillHints` must not be `null`, which is the default
+/// of `TextFormField`. Everything else works as in any other text field, except
+/// that `inputFormatters` are not applied to typed text.
+///
+/// Password managers can fill the field in if its `autofillHints` contain
+/// [AutofillHints.password].
 class SafeKeyboardFlutter extends StatefulWidget {
   /// Creates a wrapper around a text field.
   const SafeKeyboardFlutter({
@@ -35,7 +39,8 @@ class SafeKeyboardFlutter extends StatefulWidget {
   State<SafeKeyboardFlutter> createState() => _SafeKeyboardFlutterState();
 }
 
-class _SafeKeyboardFlutterState extends State<SafeKeyboardFlutter> {
+class _SafeKeyboardFlutterState extends State<SafeKeyboardFlutter>
+    implements SecureField {
   /// The field that was the last one to ask for the keyboard.
   static _SafeKeyboardFlutterState? _active;
 
@@ -43,30 +48,44 @@ class _SafeKeyboardFlutterState extends State<SafeKeyboardFlutter> {
   EditableTextState? _field;
 
   String? _lastText;
+  Rect? _lastFrame;
 
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onChanged);
+    _attach();
   }
 
   @override
   void didUpdateWidget(SafeKeyboardFlutter oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller == widget.controller) return;
-    oldWidget.controller.removeListener(_onChanged);
-    widget.controller.addListener(_onChanged);
-    oldWidget.controller.hideKeyboard();
+    _detach(oldWidget.controller);
+    _attach();
     if (widget.controller.focusNode.hasFocus) _showKeyboard();
   }
 
   @override
   void dispose() {
     if (_active == this) _active = null;
+    _detach(widget.controller);
+    super.dispose();
+  }
+
+  void _attach() {
     widget.controller
+      ..field = this
+      ..addListener(_onChanged);
+    widget.controller.focusNode.addListener(_checkAutofillHints);
+  }
+
+  void _detach(SafeKeyboardEditingController controller) {
+    controller.focusNode.removeListener(_checkAutofillHints);
+    // Another widget may have taken the controller over in the same frame.
+    if (controller.field == this) controller.field = null;
+    controller
       ..removeListener(_onChanged)
       ..hideKeyboard();
-    super.dispose();
   }
 
   @override
@@ -78,6 +97,7 @@ class _SafeKeyboardFlutterState extends State<SafeKeyboardFlutter> {
           _field = client is EditableTextState ? client : null,
       onShow: _showKeyboard,
       onClose: _onClose,
+      onLayout: _onLayout,
       child: widget.child,
     );
     if (defaultTargetPlatform == TargetPlatform.iOS) {
@@ -90,6 +110,76 @@ class _SafeKeyboardFlutterState extends State<SafeKeyboardFlutter> {
       data: mediaQuery.copyWith(supportsShowingSystemContextMenu: false),
       child: child,
     );
+  }
+
+  /// Without the hints the field does not look for [_InputScope].
+  void _checkAutofillHints() {
+    assert(() {
+      final field = widget.controller.focusNode.context
+          ?.findAncestorStateOfType<EditableTextState>();
+      if (!SafeKeyboardFlutter.isSupported ||
+          field == null ||
+          field.widget.autofillHints != null) {
+        return true;
+      }
+      throw FlutterError(
+        'The text field in SafeKeyboardFlutter uses the ordinary keyboard, '
+        'because its autofillHints are null.\n'
+        'This is the default of TextFormField. Pass '
+        '`autofillHints: const []`, or `const [AutofillHints.password]` to '
+        'let password managers fill the field in.',
+      );
+    }());
+  }
+
+  @override
+  int? get maxLength {
+    for (final formatter in _field?.widget.inputFormatters ?? const []) {
+      if (formatter is LengthLimitingTextInputFormatter &&
+          formatter.maxLengthEnforcement != MaxLengthEnforcement.none) {
+        final maxLength = formatter.maxLength;
+        // TextField.noMaxLength is negative.
+        if (maxLength != null && maxLength > 0) return maxLength;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Rect? get autofillFrame {
+    final field = _field;
+    if (field == null ||
+        !field.mounted ||
+        !(field.widget.autofillHints ?? const []).contains(
+          AutofillHints.password,
+        )) {
+      return null;
+    }
+    final box = field.renderEditable;
+    final frame = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    );
+    final scale = View.of(context).devicePixelRatio;
+    return Rect.fromLTRB(
+      frame.left * scale,
+      frame.top * scale,
+      frame.right * scale,
+      frame.bottom * scale,
+    );
+  }
+
+  @override
+  void onTyped() => _field?.widget.onChanged?.call(
+    widget.controller.textEditingController.text,
+  );
+
+  /// Called after every frame while the field has focus.
+  void _onLayout() {
+    final frame = autofillFrame;
+    if (frame == null || frame == _lastFrame) return;
+    _lastFrame = frame;
+    widget.controller.updateAutofillFrame(frame);
   }
 
   /// Does what the field does itself after an input from Flutter.
@@ -147,12 +237,14 @@ class _InputScope extends AutofillGroup {
     required this.onAttach,
     required this.onShow,
     required this.onClose,
+    required this.onLayout,
     required super.child,
   }) : super(onDisposeAction: AutofillContextAction.cancel);
 
   final ValueChanged<TextInputClient> onAttach;
   final VoidCallback onShow;
   final VoidCallback onClose;
+  final VoidCallback onLayout;
 
   @override
   AutofillGroupState createState() => _InputScopeState();
@@ -191,6 +283,10 @@ class _SecureConnection implements TextInputConnection {
     // The scope is already gone when the whole field is removed.
     if (_scope.mounted) _widget.onClose();
   }
+
+  @override
+  void setEditableSizeAndTransform(Size editableBoxSize, Matrix4 transform) =>
+      _widget.onLayout();
 
   /// All other methods describe the field to the engine.
   @override
